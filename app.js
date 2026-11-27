@@ -1,0 +1,1506 @@
+const state = {
+  view: "constructor",
+  devices: [],
+  presets: [],
+  catalogTree: [],
+  selectedBrand: "",
+  ctorModelKey: "",
+  ctorCommandId: "",
+  ctorCommands: [],
+  ctorPortOverride: null,
+  ctorPassOverride: null,
+  ctorExtraVars: {},
+  commandsBrandFilter: "",
+  commandsConstructorFilter: "all",
+  devicesConstructorFilter: "all",
+  deviceSearch: "",
+  activePresetId: "",
+  databaseVersion: 1,
+  portsCatalog: null,
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const CUSTOM_OPTION = "__custom__";
+const STORAGE_KEY = "tracker_hub_static_db_v1";
+const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
+let storageWarningShown = false;
+const variableLabels = {
+  ip: "IP сервера",
+  port: "Порт",
+  apn: "APN",
+  apn_user: "Логин APN",
+  apn_pass: "Пароль APN",
+  pass: "Пароль устройства",
+  pin: "PIN-код",
+  phone: "Телефон владельца",
+};
+
+function escapeHtml(value = "") {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]);
+}
+
+function safeStorageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeDatabase(database) {
+  if (!database || !Array.isArray(database.devices) || !Array.isArray(database.commands) || !Array.isArray(database.presets)) {
+    throw new Error("Файл базы должен содержать массивы devices, commands и presets.");
+  }
+  return {
+    version: Number(database.version) || 1,
+    devices: database.devices,
+    commands: database.commands,
+    presets: database.presets.map((preset) => ({
+      ...preset,
+      variables: preset.variables && typeof preset.variables === "object" && !Array.isArray(preset.variables)
+        ? preset.variables
+        : {},
+    })),
+  };
+}
+
+function persistDatabase(dirty = true) {
+  const saved = safeStorageSet(STORAGE_KEY, JSON.stringify({
+    database: {
+      version: state.databaseVersion,
+      devices: state.devices,
+      commands: state.commands,
+      presets: state.presets,
+    },
+    portsCatalog: state.portsCatalog,
+    constructor: {
+      selectedBrand: state.selectedBrand,
+      ctorModelKey: state.ctorModelKey,
+      ctorCommandId: state.ctorCommandId,
+      ctorPortOverride: state.ctorPortOverride,
+      ctorPassOverride: state.ctorPassOverride,
+      ctorExtraVars: state.ctorExtraVars,
+      activePresetId: state.activePresetId,
+      simNumber: safeStorageGet("tracker-hub-sim") || "",
+    },
+    dirty,
+  }));
+  if (!saved && !storageWarningShown) {
+    storageWarningShown = true;
+    toast("Изменения действуют до закрытия страницы: localStorage недоступен или переполнен.", true);
+  }
+  return saved;
+}
+
+function setDatabase(database, portsCatalog = state.portsCatalog) {
+  const normalized = normalizeDatabase(database);
+  state.databaseVersion = normalized.version;
+  state.devices = normalized.devices;
+  state.commands = normalized.commands;
+  state.presets = normalized.presets;
+  state.portsCatalog = portsCatalog;
+  state.catalogTree = convertPortsCatalog(portsCatalog, state.devices).brands;
+}
+
+async function fetchJsonAsset(path) {
+  const response = await fetch(path, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Не удалось загрузить ${path}: HTTP ${response.status}`);
+  return response.json();
+}
+
+function convertPortsCatalog(catalog, devices = state.devices) {
+  if (!catalog || typeof catalog !== "object") return { brands: [] };
+  const portTypes = {
+    wialon: "wialon_port",
+    galaktika: "galaktika_port",
+    trackring: "trackring_port",
+  };
+  const brands = new Map();
+  const dbBrands = [...new Set(devices.map((device) => device.brand).filter(Boolean))]
+    .sort((a, b) => normalizeName(b).length - normalizeName(a).length);
+  const normalize = normalizeName;
+  const ensureBrand = (brand) => {
+    const key = normalize(brand);
+    if (!brands.has(key)) brands.set(key, { brand, models: [] });
+    return brands.get(key);
+  };
+
+  const models = new Map();
+  Object.entries(portTypes).forEach(([server, portKey]) => {
+    const entries = catalog[server];
+    if (!entries || typeof entries !== "object") return;
+    Object.entries(entries).forEach(([entryName, port]) => {
+      const entryNormalized = normalize(entryName);
+      let brand = dbBrands.find((candidate) => entryNormalized.startsWith(normalize(candidate)));
+      if (!brand) {
+        brand = entryName.trim().split(/\s+/)[0] || entryName.trim();
+      }
+      const brandNormalized = normalize(brand);
+      const modelName = entryNormalized.startsWith(brandNormalized)
+        ? entryName.trim().slice(brand.length).trim() || brand
+        : entryName.trim();
+      const identity = `${brandNormalized}|${normalize(modelName)}`;
+      if (!models.has(identity)) {
+        models.set(identity, { brand, model: modelName });
+      }
+      const model = models.get(identity);
+      model[portKey] = String(port ?? "");
+    });
+  });
+
+  models.forEach((model) => {
+    const brandEntry = ensureBrand(model.brand);
+    const existing = brandEntry.models.find((item) => normalize(item.model) === normalize(model.model));
+    if (existing) Object.assign(existing, model);
+    else brandEntry.models.push(model);
+  });
+
+  return {
+    brands: [...brands.values()]
+      .map((entry) => ({
+        ...entry,
+        models: entry.models.sort((a, b) => a.model.localeCompare(b.model, "ru")),
+      }))
+      .sort((a, b) => a.brand.localeCompare(b.brand, "ru")),
+  };
+}
+
+function normalizeName(value) {
+  return String(value || "").toLocaleLowerCase("ru").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function getLocalCommands({ status = "active", brand = "", deviceId = null, query = "" } = {}) {
+  const normalizedQuery = query.trim().toLocaleLowerCase("ru");
+  return state.commands
+    .filter((command) => status === "all" || command.status === status)
+    .filter((command) => !brand || state.devices.find((device) => device.id === command.device_id)?.brand === brand)
+    .filter((command) => deviceId === null || command.device_id === Number(deviceId))
+    .filter((command) => {
+      if (!normalizedQuery) return true;
+      const device = state.devices.find((entry) => entry.id === command.device_id);
+      return [
+        command.title, command.tags, command.description, command.template,
+        device?.brand, device?.model,
+      ].some((value) => String(value || "").toLocaleLowerCase("ru").includes(normalizedQuery));
+    })
+    .map((command) => {
+      const device = state.devices.find((entry) => entry.id === command.device_id);
+      return {
+        ...command,
+        brand: device?.brand || "",
+        model: device?.model || "",
+        device_type: device?.device_type || "tracker",
+        default_password: device?.default_password || "",
+      };
+    });
+}
+
+function nextId(items) {
+  return items.reduce((largest, item) => Math.max(largest, Number(item.id) || 0), 0) + 1;
+}
+
+function addOrUpdateCommand(command, id = null) {
+  const commandId = id ? Number(id) : nextId(state.commands);
+  const normalized = {
+    ...command,
+    id: commandId,
+    device_id: Number(command.device_id),
+    created_at: id
+      ? state.commands.find((entry) => entry.id === commandId)?.created_at || new Date().toISOString()
+      : new Date().toISOString(),
+    status: command.status || "active",
+  };
+  const index = state.commands.findIndex((entry) => entry.id === commandId);
+  if (index >= 0) state.commands[index] = normalized;
+  else state.commands.push(normalized);
+  persistDatabase();
+  return normalized;
+}
+
+function addOrUpdateDevice(device, id = null) {
+  const deviceId = id ? Number(id) : nextId(state.devices);
+  const normalized = {
+    ...device,
+    id: deviceId,
+    wialon_port: device.wialon_port || "",
+    galaktika_port: device.galaktika_port || "",
+    trackring_port: device.trackring_port || "",
+  };
+  const index = state.devices.findIndex((entry) => entry.id === deviceId);
+  if (index >= 0) state.devices[index] = normalized;
+  else state.devices.push(normalized);
+  state.catalogTree = convertPortsCatalog(state.portsCatalog, state.devices).brands;
+  persistDatabase();
+  return normalized;
+}
+
+function addOrUpdatePreset(preset, id = null) {
+  const presetId = id ? Number(id) : nextId(state.presets);
+  const normalized = { ...preset, id: presetId, variables: preset.variables || {} };
+  const index = state.presets.findIndex((entry) => entry.id === presetId);
+  if (index >= 0) state.presets[index] = normalized;
+  else state.presets.push(normalized);
+  state.activePresetId = String(presetId);
+  safeStorageSet("tracker-hub-preset", state.activePresetId);
+  persistDatabase();
+  return normalized;
+}
+
+function findPortSuggestions(query) {
+  const normalizedQuery = normalizeName(query);
+  if (!normalizedQuery || !state.portsCatalog) return {};
+  const keyMap = { wialon: "wialon_port", galaktika: "galaktika_port", trackring: "trackring_port" };
+  const result = {};
+  Object.entries(keyMap).forEach(([server, portKey]) => {
+    const entries = Object.entries(state.portsCatalog[server] || {});
+    const exact = entries.find(([name]) => normalizeName(name) === normalizedQuery);
+    const prefix = exact || entries
+      .filter(([name]) => normalizedQuery.includes(normalizeName(name)) || normalizeName(name).includes(normalizedQuery))
+      .sort((a, b) => normalizeName(b[0]).length - normalizeName(a[0]).length)[0];
+    if (prefix) result[portKey] = String(prefix[1] ?? "");
+  });
+  return result;
+}
+
+function toast(message, error = false) {
+  const element = $("#toast");
+  element.textContent = message;
+  element.classList.toggle("error", error);
+  element.classList.add("visible");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => element.classList.remove("visible"), 3000);
+}
+
+function selectedPreset() {
+  return state.presets.find((preset) => String(preset.id) === String(state.activePresetId))
+    || state.presets[0]
+    || { variables: {} };
+}
+
+function showError(error) {
+  toast(error.message || "Не удалось выполнить запрос.", true);
+}
+
+async function loadData({ forceDatabase = false } = {}) {
+  const cachedRaw = safeStorageGet(STORAGE_KEY);
+  let cached = null;
+  try {
+    cached = cachedRaw ? JSON.parse(cachedRaw) : null;
+  } catch {
+    cached = null;
+  }
+  const [networkDatabase, networkCatalog] = await Promise.allSettled([
+    fetchJsonAsset("./database.json"),
+    fetchJsonAsset("./server_ports_catalog.json"),
+  ]);
+  let hasNetworkDatabase = networkDatabase.status === "fulfilled";
+  const hasNetworkCatalog = networkCatalog.status === "fulfilled";
+  const useCachedDatabase = !forceDatabase && Boolean(cached?.dirty) && cached.database;
+  const resolvedCatalog = hasNetworkCatalog ? networkCatalog.value : cached?.portsCatalog || null;
+
+  if (hasNetworkDatabase && (forceDatabase || !useCachedDatabase)) {
+    try {
+      setDatabase(networkDatabase.value, resolvedCatalog);
+      persistDatabase(false);
+    } catch (error) {
+      hasNetworkDatabase = false;
+      if (!cached?.database) throw error;
+    }
+  }
+  if (!hasNetworkDatabase || useCachedDatabase) {
+    if (!cached?.database) {
+      throw new Error("Не удалось загрузить базу. Подключитесь к сети и обновите страницу.");
+    }
+    setDatabase(cached.database, resolvedCatalog);
+    if (hasNetworkCatalog) persistDatabase(Boolean(cached.dirty));
+  }
+
+  const savedPreset = safeStorageGet("tracker-hub-preset");
+  const savedConstructor = cached?.constructor || {};
+  state.selectedBrand = state.devices.some((device) => device.brand === savedConstructor.selectedBrand)
+    ? savedConstructor.selectedBrand
+    : "";
+  state.ctorModelKey = savedConstructor.ctorModelKey || "";
+  state.ctorCommandId = savedConstructor.ctorCommandId || "";
+  state.ctorPortOverride = savedConstructor.ctorPortOverride ?? null;
+  state.ctorPassOverride = savedConstructor.ctorPassOverride ?? null;
+  state.ctorExtraVars = savedConstructor.ctorExtraVars && typeof savedConstructor.ctorExtraVars === "object"
+    ? savedConstructor.ctorExtraVars
+    : {};
+  state.activePresetId = state.presets.some((preset) => String(preset.id) === (savedConstructor.activePresetId || savedPreset))
+    ? String(savedConstructor.activePresetId || savedPreset)
+    : String(state.presets[0]?.id || "");
+  safeStorageSet("tracker-hub-preset", state.activePresetId);
+  if (savedConstructor.simNumber) safeStorageSet("tracker-hub-sim", savedConstructor.simNumber);
+  persistDatabase(Boolean(cached?.dirty && useCachedDatabase));
+  renderHeader();
+  render();
+}
+
+function renderHeader() {
+  $$('[name="device_id"]', $("#command-form")).forEach((select) => {
+    const selected = select.value;
+    select.innerHTML = state.devices.map((device) =>
+      `<option value="${device.id}">${escapeHtml(device.brand)} ${escapeHtml(device.model)}</option>`,
+    ).join("");
+    if (state.devices.some((device) => String(device.id) === selected)) select.value = selected;
+  });
+}
+
+function tokensIn(template) {
+  return [...new Set([...template.matchAll(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g)].map((match) => match[1]))];
+}
+
+function assemble(template, values) {
+  let prepared = template;
+  if (prepared.startsWith("  ")) {
+    const smsPass = (values.pass ?? "").trim();
+    if (smsPass && smsPass !== "0000") {
+      prepared = `${smsPass} ${prepared.slice(2)}`;
+    }
+  }
+  return prepared.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+    Object.hasOwn(values, key) && values[key] !== "" ? values[key] : match,
+  );
+}
+
+function resolvePortForDevice(preset, device) {
+  const presetName = (preset?.name || "").toLowerCase();
+  if (presetName.includes("trackring") && device?.trackring_port) return device.trackring_port;
+  if ((presetName.includes("галактик") || presetName.includes("galaktika")) && device?.galaktika_port) return device.galaktika_port;
+  if (presetName.includes("wialon") && device?.wialon_port) return device.wialon_port;
+  return preset?.variables?.port ?? "";
+}
+
+function resolvePasswordValue(presetValue, device) {
+  return device?.default_password || presetValue || "";
+}
+
+function getBrandsList(constructorOnly = false) {
+  const source = constructorOnly
+    ? state.devices.filter((device) => Boolean(device.in_constructor))
+    : state.devices;
+  return [...new Set(source.map((device) => device.brand))].sort((a, b) => a.localeCompare(b, "ru"));
+}
+
+function getModelsForBrand(brand, constructorOnly = true) {
+  const dbDevices = state.devices.filter(
+    (d) => d.brand === brand && (!constructorOnly || Boolean(d.in_constructor)),
+  );
+  const models = dbDevices.map((d) => ({
+    key: `db:${d.id}`,
+    label: d.model,
+    dbDeviceId: d.id,
+    device_type: d.device_type,
+    default_password: d.default_password || "",
+    notes: d.notes || "",
+    wialon_port: d.wialon_port || "",
+    galaktika_port: d.galaktika_port || "",
+    trackring_port: d.trackring_port || "",
+  }));
+
+  const baseDevice = dbDevices[0];
+  if (!baseDevice) return models;
+
+  const catalogBrand = state.catalogTree.find(
+    (entry) => entry.brand.toLowerCase() === brand.toLowerCase(),
+  );
+  if (catalogBrand && Array.isArray(catalogBrand.models)) {
+    const existingLower = new Set(models.map((m) => m.label.toLowerCase()));
+    catalogBrand.models.forEach((catModel) => {
+      if (!catModel.model || existingLower.has(catModel.model.toLowerCase())) return;
+      if (catModel.model.toLowerCase() === brand.toLowerCase()) return;
+      models.push({
+        key: `cat:${brand}|${catModel.model}`,
+        label: catModel.model,
+        dbDeviceId: baseDevice.id,
+        device_type: catModel.device_type || baseDevice.device_type,
+        default_password: baseDevice.default_password || "",
+        notes: baseDevice.notes || "",
+        wialon_port: catModel.wialon_port || baseDevice.wialon_port || "",
+        galaktika_port: catModel.galaktika_port || baseDevice.galaktika_port || "",
+        trackring_port: catModel.trackring_port || baseDevice.trackring_port || "",
+      });
+    });
+  }
+  return models;
+}
+
+function renderBrandGrid(panel) {
+  const brands = getBrandsList(true);
+  if (!brands.length) {
+    panel.innerHTML = `<div class="empty-state"><span class="empty-mark">＋</span><h2>Нет активных брендов в конструкторе</h2><p>Включите нужные бренды и модели во вкладке «Устройства».</p><button class="button button-primary" id="empty-device">Добавить устройство</button></div>`;
+    $("#empty-device").addEventListener("click", () => openDeviceDialog());
+    return;
+  }
+  panel.innerHTML = `<div class="brand-grid">${brands.map((brand) => `
+    <button type="button" class="brand-card" data-action="select-brand" data-brand="${escapeHtml(brand)}">
+      <h2>${escapeHtml(brand)}</h2>
+      <span class="brand-arrow" aria-hidden="true">→</span>
+    </button>`).join("")}</div>`;
+}
+
+function pickDefaultCommand(commands) {
+  if (!commands.length) return null;
+  return commands.find((c) => c.title.toLowerCase().includes("настройка сервера"))
+    || commands.find((c) => c.title.toLowerCase().includes("сервер"))
+    || commands[0];
+}
+
+function currentCtorValues(preset, modelObj) {
+  const portVal = state.ctorPortOverride !== null
+    ? state.ctorPortOverride
+    : resolvePortForDevice(preset, modelObj);
+  const passVal = state.ctorPassOverride !== null
+    ? state.ctorPassOverride
+    : resolvePasswordValue(preset.variables?.pass, modelObj);
+  const pinVal = state.ctorPassOverride !== null
+    ? state.ctorPassOverride
+    : resolvePasswordValue(preset.variables?.pin ?? preset.variables?.pass, modelObj);
+  return {
+    ...preset.variables,
+    port: portVal,
+    pass: passVal,
+    pin: pinVal,
+    ...state.ctorExtraVars,
+  };
+}
+
+function updateConstructorOutput(modelObj, commandObj) {
+  const preset = selectedPreset();
+  const output = $("#ctor-result-text");
+  const smsBtn = $("#ctor-sms-btn");
+  if (!output || !commandObj) return;
+  const assembled = assemble(commandObj.template, currentCtorValues(preset, modelObj));
+  output.textContent = assembled;
+  if (smsBtn) {
+    const number = ($("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
+    smsBtn.href = `sms:${number.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
+  }
+}
+
+function renderConstructor(panel, models, activeModel, commands) {
+  const brands = getBrandsList(true);
+  const preset = selectedPreset();
+  const ctorList = commands.filter((c) => Boolean(c.in_constructor));
+  const selectedExplicit = commands.find((c) => String(c.id) === String(state.ctorCommandId));
+  const visibleCommands = ctorList.length
+    ? (selectedExplicit && !selectedExplicit.in_constructor ? [selectedExplicit, ...ctorList] : ctorList)
+    : commands;
+  const activeCommand = visibleCommands.find((c) => String(c.id) === String(state.ctorCommandId))
+    || pickDefaultCommand(visibleCommands);
+  state.ctorCommandId = activeCommand ? String(activeCommand.id) : "";
+
+  const portValue = state.ctorPortOverride !== null
+    ? state.ctorPortOverride
+    : resolvePortForDevice(preset, activeModel);
+  const passValue = state.ctorPassOverride !== null
+    ? state.ctorPassOverride
+    : resolvePasswordValue(preset.variables?.pass, activeModel);
+  const simValue = safeStorageGet("tracker-hub-sim") || "";
+
+  const extraKeys = activeCommand
+    ? tokensIn(activeCommand.template).filter((key) => !CORE_VARS.has(key))
+    : [];
+
+  const extraFieldsHtml = extraKeys.length
+    ? `<div class="ctor-extra-vars">${extraKeys.map((key) => {
+        const val = Object.hasOwn(state.ctorExtraVars, key)
+          ? state.ctorExtraVars[key]
+          : (preset.variables?.[key] ?? "");
+        return `<label class="ctor-field">${escapeHtml(variableLabels[key] || key)} ({${escapeHtml(key)}})
+          <input data-ctor-extra="${escapeHtml(key)}" value="${escapeHtml(val)}">
+        </label>`;
+      }).join("")}</div>`
+    : "";
+
+  const assembled = activeCommand
+    ? assemble(activeCommand.template, currentCtorValues(preset, activeModel))
+    : "";
+  const smsHref = `sms:${simValue.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
+
+  panel.innerHTML = `<div class="ctor-shell">
+    <div class="ctor-topbar">
+      <button type="button" class="button button-secondary" data-action="clear-brand">← Назад к списку</button>
+      ${activeModel.notes ? `<p class="brand-note">${escapeHtml(activeModel.notes)}</p>` : ""}
+    </div>
+
+    <section class="ctor-step">
+      <h2 class="ctor-step-title">1. Устройство</h2>
+      <div class="ctor-grid-2">
+        <label class="ctor-field">Бренд
+          <select id="ctor-brand-select">
+            ${brands.map((b) => `<option value="${escapeHtml(b)}" ${b === state.selectedBrand ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="ctor-field">Модель
+          <select id="ctor-model-select">
+            ${models.map((m) => `<option value="${escapeHtml(m.key)}" ${m.key === activeModel.key ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <section class="ctor-step">
+      <h2 class="ctor-step-title">2. Сервер и PIN / Пароль</h2>
+      <div class="ctor-server-row">
+        <label class="ctor-field">Сервер
+          <select id="ctor-server-select">
+            ${state.presets.map((p) => `<option value="${p.id}" ${String(p.id) === String(state.activePresetId) ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+          </select>
+        </label>
+        <div class="ctor-field">Адрес сервера
+          <div class="ctor-address-box" id="ctor-ip-display">${escapeHtml(preset.variables?.ip || "не задан")}</div>
+        </div>
+        <label class="ctor-field">Порт
+          <input id="ctor-port-input" value="${escapeHtml(portValue)}" placeholder="Порт">
+        </label>
+      </div>
+      <div class="ctor-grid-2">
+        <label class="ctor-field">Пароль / PIN устройства
+          <input id="ctor-pass-input" value="${escapeHtml(passValue)}" placeholder="0000">
+        </label>
+        <label class="ctor-field">SIM-номер трекера
+          <input id="ctor-sim-input" type="tel" inputmode="tel" value="${escapeHtml(simValue)}" placeholder="+7 900 000-00-00">
+        </label>
+      </div>
+    </section>
+
+    <section class="ctor-step">
+      <h2 class="ctor-step-title">3. Команда из списка</h2>
+      <label class="ctor-field">Команда
+        <select id="ctor-command-select">
+          ${visibleCommands.length
+            ? visibleCommands.map((c) => `<option value="${c.id}" ${String(c.id) === String(state.ctorCommandId) ? "selected" : ""}>${escapeHtml(c.title)}</option>`).join("")
+            : '<option value="">Нет команд для этого устройства</option>'}
+        </select>
+      </label>
+      ${extraFieldsHtml}
+    </section>
+
+    <section class="ctor-step">
+      <h2 class="ctor-step-title">4. Готовая SMS</h2>
+      <output class="ctor-result" id="ctor-result-text">${escapeHtml(assembled || "Выберите или добавьте команду")}</output>
+      <div class="ctor-actions">
+        <button type="button" class="button button-secondary" id="ctor-copy-btn" ${!activeCommand ? "disabled" : ""}>Копировать</button>
+        <a class="button button-primary" id="ctor-sms-btn" href="${escapeHtml(smsHref)}" ${!activeCommand ? 'aria-disabled="true"' : ""}>SMS ↗</a>
+      </div>
+      ${activeCommand ? `<div class="ctor-manage">
+        <button type="button" class="text-button" data-action="edit-command" data-id="${activeCommand.id}">✎ Изменить шаблон</button>
+      </div>` : ""}
+    </section>
+  </div>`;
+
+  $("#ctor-brand-select").addEventListener("change", (event) => {
+    state.selectedBrand = event.target.value;
+    state.ctorModelKey = "";
+    state.ctorCommandId = "";
+    state.ctorPortOverride = null;
+    state.ctorPassOverride = null;
+    state.ctorExtraVars = {};
+    persistDatabase();
+    render();
+  });
+
+  $("#ctor-model-select").addEventListener("change", (event) => {
+    const prevDbId = activeModel.dbDeviceId;
+    state.ctorModelKey = event.target.value;
+    state.ctorPortOverride = null;
+    state.ctorPassOverride = null;
+    const nextModel = models.find((m) => m.key === state.ctorModelKey) || models[0];
+    if (nextModel.dbDeviceId !== prevDbId) {
+      state.ctorCommandId = "";
+    }
+    persistDatabase();
+    render();
+  });
+
+  $("#ctor-server-select").addEventListener("change", (event) => {
+    state.activePresetId = event.target.value;
+    safeStorageSet("tracker-hub-preset", state.activePresetId);
+    state.ctorPortOverride = null;
+    state.ctorPassOverride = null;
+    persistDatabase();
+    render();
+  });
+
+  $("#ctor-port-input").addEventListener("input", (event) => {
+    state.ctorPortOverride = event.target.value;
+    persistDatabase();
+    updateConstructorOutput(activeModel, activeCommand);
+  });
+
+  const passInput = $("#ctor-pass-input");
+  const syncPassword = (event) => {
+    state.ctorPassOverride = event.target.value;
+    persistDatabase();
+    updateConstructorOutput(activeModel, activeCommand);
+  };
+  passInput.addEventListener("input", syncPassword);
+  passInput.addEventListener("change", syncPassword);
+
+  $("#ctor-sim-input").addEventListener("input", (event) => {
+    safeStorageSet("tracker-hub-sim", event.target.value);
+    persistDatabase();
+    updateConstructorOutput(activeModel, activeCommand);
+  });
+
+  $("#ctor-command-select").addEventListener("change", (event) => {
+    state.ctorCommandId = event.target.value;
+    persistDatabase();
+    render();
+  });
+
+  $$("[data-ctor-extra]", panel).forEach((input) => {
+    input.addEventListener("input", () => {
+      state.ctorExtraVars[input.dataset.ctorExtra] = input.value;
+      persistDatabase();
+      updateConstructorOutput(activeModel, activeCommand);
+    });
+  });
+
+  $("#ctor-copy-btn").addEventListener("click", async () => {
+    const text = $("#ctor-result-text").textContent;
+    if (!text) return;
+    await copyText(text);
+    toast(text.includes("{") ? "Скопировано; проверьте незаполненные переменные." : "Скопировано.");
+  });
+
+  $("#ctor-sms-btn").addEventListener("click", (event) => {
+    if (!activeCommand) {
+      event.preventDefault();
+      return;
+    }
+    const text = $("#ctor-result-text").textContent;
+    if (text.includes("{")) {
+      event.preventDefault();
+      toast("Заполните все переменные перед открытием SMS.", true);
+    }
+  });
+}
+
+function renderSearchResults(panel, query, commands) {
+  const q = query.toLowerCase();
+  const hits = [];
+  const seen = new Set();
+  const activeBrands = new Set(getBrandsList(true));
+
+  state.devices.filter((d) => Boolean(d.in_constructor)).forEach((d) => {
+    if (`${d.brand} ${d.model}`.toLowerCase().includes(q)) {
+      const key = `db:${d.id}|`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        hits.push({
+          brand: d.brand,
+          modelKey: `db:${d.id}`,
+          commandId: "",
+          title: `${d.brand} — ${d.model}`,
+          subtitle: "Открыть конструктор устройства",
+        });
+      }
+    }
+  });
+
+  state.catalogTree.forEach((entry) => {
+    const dbDevice = state.devices.find(
+      (d) => Boolean(d.in_constructor) && d.brand.toLowerCase() === entry.brand.toLowerCase(),
+    );
+    if (!dbDevice) return;
+    const dbBrand = dbDevice.brand;
+    (entry.models || []).forEach((m) => {
+      if (`${entry.brand} ${m.model}`.toLowerCase().includes(q)) {
+        const key = `cat:${dbBrand}|${m.model}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          hits.push({
+            brand: dbBrand,
+            modelKey: key,
+            commandId: "",
+            title: `${dbBrand} — ${m.model}`,
+            subtitle: `Модель из справочника портов (Wialon: ${m.wialon_port || "—"})`,
+          });
+        }
+      }
+    });
+  });
+
+  commands.forEach((c) => {
+    if (!activeBrands.has(c.brand)) return;
+    const key = `cmd:${c.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      hits.push({
+        brand: c.brand,
+        modelKey: `db:${c.device_id}`,
+        commandId: String(c.id),
+        title: `${c.brand} (${c.model}) — ${c.title}`,
+        subtitle: c.template,
+      });
+    }
+  });
+
+  if (!hits.length) {
+    panel.innerHTML = `<div class="empty-state"><span class="empty-mark">⌕</span><h2>Ничего не найдено</h2><p>Попробуйте другой запрос или выберите раздел на главном экране.</p><button class="button button-secondary" data-action="clear-brand">Сбросить поиск</button></div>`;
+    return;
+  }
+
+  panel.innerHTML = `<div class="results-heading"><h2>Результаты поиска</h2><span>${hits.length}</span></div>
+    <div class="search-hit-list">${hits.slice(0, 40).map((hit) => `
+      <button type="button" class="search-hit" data-action="open-hit" data-brand="${escapeHtml(hit.brand)}" data-model-key="${escapeHtml(hit.modelKey)}" data-command-id="${escapeHtml(hit.commandId)}">
+        <div>
+          <strong>${escapeHtml(hit.title)}</strong>
+          <span>${escapeHtml(hit.subtitle)}</span>
+        </div>
+        <span class="brand-arrow" aria-hidden="true">→</span>
+      </button>`).join("")}</div>`;
+}
+
+function renderCommandsDirectory(panel, commands) {
+  const brands = getBrandsList();
+  const filtered = commands.filter((c) => {
+    if (state.commandsBrandFilter && c.brand !== state.commandsBrandFilter) return false;
+    if (state.commandsConstructorFilter === "in" && !c.in_constructor) return false;
+    if (state.commandsConstructorFilter === "out" && c.in_constructor) return false;
+    return true;
+  });
+
+  panel.innerHTML = `<div class="commands-toolbar">
+      <div class="commands-toolbar-left">
+        <h2>Справочник команд</h2>
+        <select id="commands-brand-filter" aria-label="Фильтр по бренду">
+          <option value="">Все бренды (${commands.length})</option>
+          ${brands.map((b) => `<option value="${escapeHtml(b)}" ${b === state.commandsBrandFilter ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+        </select>
+        <select id="commands-constructor-filter" aria-label="Фильтр по отображению в конструкторе">
+          <option value="all" ${state.commandsConstructorFilter === "all" ? "selected" : ""}>Все</option>
+          <option value="in" ${state.commandsConstructorFilter === "in" ? "selected" : ""}>В конструкторе</option>
+          <option value="out" ${state.commandsConstructorFilter === "out" ? "selected" : ""}>Скрытые из конструктора</option>
+        </select>
+      </div>
+      <button class="button button-primary" data-action="new-command">＋ Добавить команду</button>
+    </div>
+    ${filtered.length
+      ? `<div class="data-list">${filtered.map((cmd) => `<article class="data-row">
+          <div>
+            <span class="transport-tag transport-${cmd.transport.toLowerCase()}">${escapeHtml(cmd.transport)}</span>
+            <span class="device-kind">${escapeHtml(cmd.brand)} · ${escapeHtml(cmd.model)}</span>
+            <h3>${escapeHtml(cmd.title)}</h3>
+            <code class="cmd-template-preview">${escapeHtml(cmd.template)}</code>
+            ${cmd.description ? `<p style="margin-top: 6px;">${escapeHtml(cmd.description)}</p>` : ""}
+          </div>
+          <div class="row-actions">
+            <label class="constructor-toggle" title="Показывать эту команду в выпадающем списке конструктора">
+              <input type="checkbox" data-action="toggle-constructor" data-id="${cmd.id}" ${cmd.in_constructor ? "checked" : ""}>
+              <span>В конструкторе</span>
+            </label>
+            <button class="text-button" data-action="edit-command" data-id="${cmd.id}">✎ Изменить</button>
+            <button class="text-button danger-text" data-action="delete-command" data-id="${cmd.id}">🗑 Удалить</button>
+          </div>
+        </article>`).join("")}</div>`
+      : '<div class="empty-inline">Команды не найдены. Нажмите «＋ Добавить команду» или измените фильтр.</div>'}`;
+
+  $("#commands-brand-filter", panel).addEventListener("change", (event) => {
+    state.commandsBrandFilter = event.target.value;
+    renderCommandsDirectory(panel, commands);
+  });
+  $("#commands-constructor-filter", panel).addEventListener("change", (event) => {
+    state.commandsConstructorFilter = event.target.value;
+    renderCommandsDirectory(panel, commands);
+  });
+  $$('[data-action="toggle-constructor"]', panel).forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const cmdId = Number(checkbox.dataset.id);
+      const target = state.commands.find((c) => c.id === cmdId) || commands.find((c) => c.id === cmdId);
+      if (!target) return;
+      target.in_constructor = checkbox.checked;
+      persistDatabase();
+      toast(checkbox.checked ? "Команда добавлена в конструктор." : "Команда скрыта из конструктора.");
+      renderCommandsDirectory(panel, getLocalCommands({ status: "active" }));
+    });
+  });
+}
+
+function mergeBrandCommands(commands) {
+  const byKey = new Map();
+  commands.forEach((cmd) => {
+    const key = `${cmd.title.trim().toLowerCase()}|${cmd.template}`;
+    const existing = byKey.get(key);
+    if (!existing || (!existing.in_constructor && cmd.in_constructor)) {
+      byKey.set(key, cmd);
+    }
+  });
+  return [...byKey.values()];
+}
+
+function render() {
+  $("#catalog-tools").hidden = !["constructor", "commands"].includes(state.view);
+  $$(".tab-nav").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === state.view));
+  const panel = $("#view-panel");
+  panel.setAttribute("aria-busy", "true");
+  const query = $("#search").value.trim();
+  if (state.view === "constructor") {
+    if (state.selectedBrand) {
+      const models = getModelsForBrand(state.selectedBrand);
+      if (!models.length) {
+        state.selectedBrand = "";
+        renderBrandGrid(panel);
+        panel.setAttribute("aria-busy", "false");
+        return;
+      }
+      const activeModel = models.find((m) => m.key === state.ctorModelKey) || models[0];
+      state.ctorModelKey = activeModel.key;
+      const splitModelsBrand = ["Маяки", "Протоколы Wialon"].includes(state.selectedBrand);
+      const commands = (!splitModelsBrand || activeModel.key.startsWith("cat:"))
+        ? mergeBrandCommands(getLocalCommands({ status: "active", brand: state.selectedBrand }))
+        : getLocalCommands({ status: "active", deviceId: activeModel.dbDeviceId });
+      state.ctorCommands = commands;
+      renderConstructor(panel, models, activeModel, commands);
+    } else if (query) {
+      const commands = getLocalCommands({ status: "active", query });
+      renderSearchResults(panel, query, commands);
+    } else {
+      renderBrandGrid(panel);
+    }
+  } else if (state.view === "commands") {
+    const commands = getLocalCommands({ status: "active", query });
+    renderCommandsDirectory(panel, commands);
+  } else if (state.view === "devices") {
+    renderDevices(panel);
+  } else {
+    renderPresets(panel);
+  }
+  panel.setAttribute("aria-busy", "false");
+}
+
+function renderDevicesList(devices) {
+  if (!devices.length) {
+    return '<div class="empty-inline">Подходящие устройства не найдены.</div>';
+  }
+  const byBrand = new Map();
+  devices.forEach((device) => {
+    const list = byBrand.get(device.brand) || [];
+    list.push(device);
+    byBrand.set(device.brand, list);
+  });
+  const sortedBrands = [...byBrand.keys()].sort((a, b) => a.localeCompare(b, "ru"));
+
+  return sortedBrands.map((brand) => {
+    const brandDevices = byBrand.get(brand);
+    const allBrandDevices = state.devices.filter((d) => d.brand === brand);
+    const brandInCtor = allBrandDevices.some((d) => Boolean(d.in_constructor));
+    return `<section class="brand-group">
+      <div class="brand-group-header">
+        <div class="brand-group-title">
+          <h3>${escapeHtml(brand)}</h3>
+          <span class="device-kind">${allBrandDevices.length} мод.</span>
+        </div>
+        <label class="constructor-toggle" title="Показывать этот бренд в конструкторе">
+          <input type="checkbox" data-action="toggle-brand-constructor" data-brand="${escapeHtml(brand)}" ${brandInCtor ? "checked" : ""}>
+          <span>Показывать в конструкторе</span>
+        </label>
+      </div>
+      <div class="data-list">${brandDevices.map((device) => `<article class="data-row">
+        <div>
+          <span class="device-kind">${device.device_type === "beacon" ? "Маяк" : "Трекер"}</span>
+          <h3><span>${escapeHtml(device.model)}</span></h3>
+          <p>${device.wialon_port ? `Wialon: ${escapeHtml(device.wialon_port)}` : "Wialon: —"} · ${device.galaktika_port ? `Галактика: ${escapeHtml(device.galaktika_port)}` : "Галактика: —"} · ${device.trackring_port ? `TrackRing: ${escapeHtml(device.trackring_port)}` : "TrackRing: —"}${device.notes ? ` · ${escapeHtml(device.notes)}` : ""}</p>
+        </div>
+        <div class="row-actions">
+          <label class="constructor-toggle" title="Показывать эту модель в конструкторе">
+            <input type="checkbox" data-action="toggle-device-constructor" data-id="${device.id}" ${device.in_constructor ? "checked" : ""}>
+            <span>В конструкторе</span>
+          </label>
+          <button class="text-button" data-action="edit-device" data-id="${device.id}">Изменить</button>
+          <button class="text-button danger-text" data-action="delete-device" data-id="${device.id}">Удалить</button>
+        </div>
+      </article>`).join("")}</div>
+    </section>`;
+  }).join("");
+}
+
+function filterDevices(query, ctorFilter = state.devicesConstructorFilter) {
+  const q = (query || "").trim().toLowerCase();
+  return state.devices.filter((device) => {
+    if (ctorFilter === "in" && !device.in_constructor) return false;
+    if (ctorFilter === "out" && device.in_constructor) return false;
+    if (!q) return true;
+    return `${device.brand} ${device.model} ${device.wialon_port} ${device.galaktika_port} ${device.trackring_port}`.toLowerCase().includes(q);
+  });
+}
+
+function bindDevicesToggleHandlers(panel) {
+  $$('[data-action="toggle-device-constructor"]', panel).forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const devId = Number(checkbox.dataset.id);
+      const target = state.devices.find((d) => d.id === devId);
+      if (!target) return;
+      target.in_constructor = checkbox.checked;
+      persistDatabase();
+      toast(target.in_constructor ? "Модель добавлена в конструктор." : "Модель скрыта из конструктора.");
+      renderDevicesListInPlace(panel);
+    });
+  });
+
+  $$('[data-action="toggle-brand-constructor"]', panel).forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const brand = checkbox.dataset.brand;
+      const brandDevices = state.devices.filter((d) => d.brand === brand);
+      brandDevices.forEach((device) => { device.in_constructor = checkbox.checked; });
+      persistDatabase();
+      toast(checkbox.checked ? `Бренд «${brand}» добавлен в конструктор.` : `Бренд «${brand}» скрыт из конструктора.`);
+      renderDevicesListInPlace(panel);
+    });
+  });
+}
+
+function renderDevicesListInPlace(panel) {
+  const container = $("#devices-list-container", panel);
+  if (!container) return;
+  container.innerHTML = renderDevicesList(filterDevices(state.deviceSearch, state.devicesConstructorFilter));
+  bindDevicesToggleHandlers(panel);
+}
+
+function renderDevices(panel) {
+  const query = state.deviceSearch || "";
+  const filtered = filterDevices(query, state.devicesConstructorFilter);
+  panel.innerHTML = `<div class="section-heading"><div><h2>Устройства</h2><p>В базе: ${state.devices.length} моделей.</p></div><button class="button button-primary" data-action="new-device">＋ Новое устройство</button></div>
+    ${state.devices.length ? `<div class="commands-toolbar" style="margin-top: 0;"><div class="commands-toolbar-left" style="flex: 1;"><label class="search-box" style="flex: 1; min-width: 220px;"><span aria-hidden="true">⌕</span><input id="device-search" type="search" value="${escapeHtml(query)}" placeholder="Поиск по бренду, модели или порту…" autocomplete="off"></label><select id="devices-constructor-filter" aria-label="Фильтр устройств в конструкторе"><option value="all" ${state.devicesConstructorFilter === "all" ? "selected" : ""}>Все устройства</option><option value="in" ${state.devicesConstructorFilter === "in" ? "selected" : ""}>В конструкторе</option><option value="out" ${state.devicesConstructorFilter === "out" ? "selected" : ""}>Скрытые из конструктора</option></select></div></div><div id="devices-list-container">${renderDevicesList(filtered)}</div>` : '<div class="empty-inline">Добавьте первое устройство.</div>'}`;
+  bindDevicesToggleHandlers(panel);
+  const searchInput = $("#device-search", panel);
+  if (searchInput) {
+    searchInput.addEventListener("input", (event) => {
+      state.deviceSearch = event.target.value;
+      renderDevicesListInPlace(panel);
+    });
+  }
+  const ctorFilter = $("#devices-constructor-filter", panel);
+  if (ctorFilter) {
+    ctorFilter.addEventListener("change", (event) => {
+      state.devicesConstructorFilter = event.target.value;
+      renderDevicesListInPlace(panel);
+    });
+  }
+}
+
+function renderPresets(panel) {
+  panel.innerHTML = `<div class="section-heading"><div><h2>Серверы и профили</h2><p>Профили подстановок, доступные в конструкторе команд.</p></div><button class="button button-primary" data-action="new-preset">＋ Новый сервер</button></div>
+    ${state.presets.length ? `<div class="data-list">${state.presets.map((preset) => `<article class="data-row"><div><span class="device-kind">${String(preset.id) === String(state.activePresetId) ? "Активный" : "Профиль"}</span><h3>${escapeHtml(preset.name)}</h3><p>${Object.entries(preset.variables).map(([key, value]) => `<span class="variable-summary"><b>{${escapeHtml(key)}}</b> ${escapeHtml(value || "не задано")}</span>`).join("")}</p></div><div class="row-actions"><button class="text-button" data-action="edit-preset" data-id="${preset.id}">Изменить</button><button class="text-button danger-text" data-action="delete-preset" data-id="${preset.id}">Удалить</button></div></article>`).join("")}</div>` : '<div class="empty-inline">Пресетов нет. Создайте профиль сервера.</div>'}`;
+}
+
+function openCommandDialog(command = null, defaultDeviceId = null) {
+  if (!state.devices.length) {
+    toast("Сначала добавьте устройство.", true);
+    openDeviceDialog();
+    return;
+  }
+  const form = $("#command-form");
+  form.reset();
+  form.elements.id.value = command?.id || "";
+  form.elements.device_id.value = command?.device_id || defaultDeviceId || state.devices[0].id;
+  form.elements.title.value = command?.title || "";
+  form.elements.template.value = command?.template || "";
+  form.elements.transport.value = command?.transport || "SMS";
+  form.elements.tags.value = command?.tags || "";
+  form.elements.description.value = command?.description || "";
+  $("#command-in-constructor").checked = command ? Boolean(command.in_constructor) : true;
+  $("#command-dialog-title").textContent = command ? "Изменить команду" : "Новая команда";
+  $("#command-dialog").showModal();
+}
+
+function findBrandEntry(brandName) {
+  const target = (brandName || "").trim().toLowerCase();
+  return state.catalogTree.find((item) => item.brand.toLowerCase() === target) || null;
+}
+
+function populateBrandSelect(selectedBrand = "") {
+  const select = $("#device-brand-select");
+  const custom = $("#device-brand-custom");
+  const options = state.catalogTree.map(
+    (item) => `<option value="${escapeHtml(item.brand)}">${escapeHtml(item.brand)}</option>`,
+  );
+  options.push(`<option value="${CUSTOM_OPTION}">+ Ввести вручную...</option>`);
+  select.innerHTML = options.join("");
+
+  const match = findBrandEntry(selectedBrand);
+  if (match) {
+    select.value = match.brand;
+    custom.hidden = true;
+    custom.required = false;
+    custom.value = "";
+  } else if (selectedBrand || !state.catalogTree.length) {
+    select.value = CUSTOM_OPTION;
+    custom.hidden = false;
+    custom.required = true;
+    custom.value = selectedBrand;
+  } else {
+    select.value = state.catalogTree[0].brand;
+    custom.hidden = true;
+    custom.required = false;
+    custom.value = "";
+  }
+  return findBrandEntry(select.value);
+}
+
+function populateModelSelect(brandEntry, selectedModel = "") {
+  const select = $("#device-model-select");
+  const custom = $("#device-model-custom");
+  const models = brandEntry?.models || [];
+  const options = models.map(
+    (item) => `<option value="${escapeHtml(item.model)}">${escapeHtml(item.model)}</option>`,
+  );
+  options.push(`<option value="${CUSTOM_OPTION}">+ Ввести вручную...</option>`);
+  select.innerHTML = options.join("");
+
+  const target = (selectedModel || "").trim().toLowerCase();
+  const match = models.find((item) => item.model.toLowerCase() === target) || null;
+  if (match) {
+    select.value = match.model;
+    custom.hidden = true;
+    custom.required = false;
+    custom.value = "";
+  } else if (selectedModel || !models.length) {
+    select.value = CUSTOM_OPTION;
+    custom.hidden = false;
+    custom.required = true;
+    custom.value = selectedModel;
+  } else {
+    select.value = models[0].model;
+    custom.hidden = true;
+    custom.required = false;
+    custom.value = "";
+  }
+  return models.find((item) => item.model === select.value) || null;
+}
+
+function applyCatalogPorts(form, wialonPort, galaktikaPort, trackringPort = "", deviceType = "") {
+  if (deviceType) form.elements.device_type.value = deviceType;
+  form.elements.wialon_port.value = wialonPort || "";
+  form.elements.galaktika_port.value = galaktikaPort || "";
+  form.elements.trackring_port.value = trackringPort || "";
+  form.elements.wialon_port.dataset.autofilled = wialonPort ? "true" : "";
+  form.elements.galaktika_port.dataset.autofilled = galaktikaPort ? "true" : "";
+  form.elements.trackring_port.dataset.autofilled = trackringPort ? "true" : "";
+  const hints = [];
+  if (wialonPort) hints.push(`Wialon: ${wialonPort}`);
+  if (galaktikaPort) hints.push(`Галактика: ${galaktikaPort}`);
+  if (trackringPort) hints.push(`TrackRing: ${trackringPort}`);
+  $("#device-port-hint").textContent = hints.length ? `Подобрано из справочника — ${hints.join(", ")}` : "";
+}
+
+function openDeviceDialog(device = null) {
+  const form = $("#device-form");
+  form.reset();
+  form.elements.id.value = device?.id || "";
+  form.elements.default_password.value = device?.default_password || "";
+  form.elements.notes.value = device?.notes || "";
+  $("#device-in-constructor").checked = device ? Boolean(device.in_constructor) : true;
+
+  const brandEntry = populateBrandSelect(device?.brand || "");
+  const modelEntry = populateModelSelect(brandEntry, device?.model || "");
+
+  if (device) {
+    form.elements.device_type.value = device.device_type || "tracker";
+    form.elements.wialon_port.value = device.wialon_port || "";
+    form.elements.galaktika_port.value = device.galaktika_port || "";
+    form.elements.trackring_port.value = device.trackring_port || "";
+    form.elements.wialon_port.dataset.autofilled = "";
+    form.elements.galaktika_port.dataset.autofilled = "";
+    form.elements.trackring_port.dataset.autofilled = "";
+    $("#device-port-hint").textContent = "";
+  } else if (modelEntry) {
+    applyCatalogPorts(form, modelEntry.wialon_port, modelEntry.galaktika_port, modelEntry.trackring_port, modelEntry.device_type);
+  } else if (brandEntry) {
+    applyCatalogPorts(form, brandEntry.wialon_port, brandEntry.galaktika_port, brandEntry.trackring_port);
+  } else {
+    applyCatalogPorts(form, "", "", "", "tracker");
+  }
+
+  $("#device-dialog-title").textContent = device ? "Изменить устройство" : "Новое устройство";
+  $("#device-dialog").showModal();
+}
+
+function renderVariableFields(variables = {}) {
+  const entries = new Map(Object.entries(variables));
+  ["ip", "port", "apn", "apn_user", "apn_pass", "pass", "pin"].forEach((key) => {
+    if (!entries.has(key)) entries.set(key, "");
+  });
+  $("#preset-variables").innerHTML = [...entries].map(([key, value]) =>
+    `<label class="variable-row"><span>{${escapeHtml(key)}}</span><input data-preset-key value="${escapeHtml(value)}" aria-label="Значение ${escapeHtml(key)}"><button type="button" class="icon-button" data-action="remove-variable" title="Удалить переменную" aria-label="Удалить переменную">×</button></label>`,
+  ).join("") + '<button type="button" class="text-button add-variable" data-action="add-variable">＋ Добавить переменную</button>';
+}
+
+function openPresetDialog(preset = null) {
+  const form = $("#preset-form");
+  form.reset();
+  form.elements.id.value = preset?.id || "";
+  form.elements.name.value = preset?.name || "";
+  renderVariableFields(preset?.variables || {});
+  $("#preset-dialog-title").textContent = preset ? "Настроить сервер" : "Новый сервер";
+  $("#preset-dialog").showModal();
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const helper = document.createElement("textarea");
+  helper.value = text;
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.append(helper);
+  helper.select();
+  const copied = document.execCommand("copy");
+  helper.remove();
+  if (!copied) throw new Error("Браузер не разрешил копирование.");
+}
+
+async function refreshDatabaseFromNetwork() {
+  const [rawDatabase, portsCatalog] = await Promise.all([
+    fetchJsonAsset("./database.json"),
+    fetchJsonAsset("./server_ports_catalog.json"),
+  ]);
+  const database = normalizeDatabase(rawDatabase);
+  setDatabase(database, portsCatalog);
+
+  if (!state.devices.some((device) => device.brand === state.selectedBrand)) {
+    state.selectedBrand = "";
+    state.ctorModelKey = "";
+    state.ctorCommandId = "";
+    state.ctorPortOverride = null;
+    state.ctorPassOverride = null;
+    state.ctorExtraVars = {};
+  } else if (!state.commands.some((command) => String(command.id) === String(state.ctorCommandId))) {
+    state.ctorCommandId = "";
+  }
+
+  if (!state.presets.some((preset) => String(preset.id) === String(state.activePresetId))) {
+    state.activePresetId = String(state.presets[0]?.id || "");
+    safeStorageSet("tracker-hub-preset", state.activePresetId);
+  }
+
+  persistDatabase(false);
+  renderHeader();
+  render();
+  toast("База и каталог портов обновлены.");
+}
+
+async function submitCommand(form) {
+  const data = Object.fromEntries(new FormData(form));
+  const id = data.id;
+  delete data.id;
+  data.device_id = Number(data.device_id);
+  data.in_constructor = $("#command-in-constructor").checked;
+  const existing = id ? state.commands?.find((command) => command.id === Number(id)) : null;
+  if (existing) data.source_doc = existing.source_doc;
+  const result = addOrUpdateCommand(data, id || null);
+  $("#command-dialog").close();
+  toast(id ? "Команда обновлена." : "Команда добавлена.");
+  if (result?.id && state.view === "constructor") state.ctorCommandId = String(result.id);
+  render();
+  return result;
+}
+
+$("#command-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitCommand(event.currentTarget).catch(showError);
+});
+
+$("#device-brand-select").addEventListener("change", () => {
+  const form = $("#device-form");
+  const select = $("#device-brand-select");
+  const custom = $("#device-brand-custom");
+  const isCustom = select.value === CUSTOM_OPTION;
+  custom.hidden = !isCustom;
+  custom.required = isCustom;
+  if (isCustom) {
+    custom.focus();
+    populateModelSelect(null, "");
+    applyCatalogPorts(form, "", "", "", "tracker");
+    return;
+  }
+  const brandEntry = findBrandEntry(select.value);
+  const modelEntry = populateModelSelect(brandEntry, "");
+  if (modelEntry) {
+    applyCatalogPorts(form, modelEntry.wialon_port, modelEntry.galaktika_port, modelEntry.trackring_port, modelEntry.device_type);
+  } else if (brandEntry) {
+    applyCatalogPorts(form, brandEntry.wialon_port, brandEntry.galaktika_port, brandEntry.trackring_port);
+  }
+});
+
+$("#device-model-select").addEventListener("change", () => {
+  const form = $("#device-form");
+  const select = $("#device-model-select");
+  const custom = $("#device-model-custom");
+  const isCustom = select.value === CUSTOM_OPTION;
+  custom.hidden = !isCustom;
+  custom.required = isCustom;
+  const brandEntry = findBrandEntry($("#device-brand-select").value);
+  if (isCustom) {
+    custom.focus();
+    if (brandEntry) applyCatalogPorts(form, brandEntry.wialon_port, brandEntry.galaktika_port, brandEntry.trackring_port);
+    return;
+  }
+  const modelEntry = brandEntry?.models.find((item) => item.model === select.value);
+  if (modelEntry) {
+    applyCatalogPorts(form, modelEntry.wialon_port, modelEntry.galaktika_port, modelEntry.trackring_port, modelEntry.device_type);
+  }
+});
+
+let deviceCatalogTimer;
+$("#device-form").addEventListener("input", (event) => {
+  const form = event.currentTarget;
+  if (
+    event.target === form.elements.wialon_port
+    || event.target === form.elements.galaktika_port
+    || event.target === form.elements.trackring_port
+  ) {
+    event.target.dataset.autofilled = "";
+    return;
+  }
+  if (event.target.id !== "device-brand-custom" && event.target.id !== "device-model-custom") return;
+  clearTimeout(deviceCatalogTimer);
+  const brandVal = $("#device-brand-select").value === CUSTOM_OPTION
+    ? $("#device-brand-custom").value.trim()
+    : $("#device-brand-select").value;
+  const modelVal = $("#device-model-select").value === CUSTOM_OPTION
+    ? $("#device-model-custom").value.trim()
+    : $("#device-model-select").value;
+  const query = `${brandVal} ${modelVal}`.trim();
+  if (!query) {
+    $("#device-port-hint").textContent = "";
+    return;
+  }
+  deviceCatalogTimer = setTimeout(async () => {
+    const suggested = findPortSuggestions(query);
+    const wialonInput = form.elements.wialon_port;
+    const galaktikaInput = form.elements.galaktika_port;
+    const trackringInput = form.elements.trackring_port;
+    if (suggested.wialon_port && (!wialonInput.value || wialonInput.dataset.autofilled === "true")) {
+      wialonInput.value = suggested.wialon_port;
+      wialonInput.dataset.autofilled = "true";
+    }
+    if (suggested.galaktika_port && (!galaktikaInput.value || galaktikaInput.dataset.autofilled === "true")) {
+      galaktikaInput.value = suggested.galaktika_port;
+      galaktikaInput.dataset.autofilled = "true";
+    }
+    if (suggested.trackring_port && (!trackringInput.value || trackringInput.dataset.autofilled === "true")) {
+      trackringInput.value = suggested.trackring_port;
+      trackringInput.dataset.autofilled = "true";
+    }
+    const hints = [];
+    if (suggested.wialon_port) hints.push(`Wialon: ${suggested.wialon_port}`);
+    if (suggested.galaktika_port) hints.push(`Галактика: ${suggested.galaktika_port}`);
+    if (suggested.trackring_port) hints.push(`TrackRing: ${suggested.trackring_port}`);
+    $("#device-port-hint").textContent = hints.length ? `Подобрано из справочника — ${hints.join(", ")}` : "";
+  }, 200);
+});
+
+$("#device-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  const id = data.id;
+  delete data.id;
+  data.in_constructor = $("#device-in-constructor").checked;
+  data.brand = ($("#device-brand-select").value === CUSTOM_OPTION
+    ? $("#device-brand-custom").value
+    : $("#device-brand-select").value).trim();
+  data.model = ($("#device-model-select").value === CUSTOM_OPTION
+    ? $("#device-model-custom").value
+    : $("#device-model-select").value).trim();
+  if (!data.brand || !data.model) {
+    toast("Укажите бренд и модель устройства.", true);
+    return;
+  }
+  const duplicate = state.devices.find((device) =>
+    device.id !== Number(id) && normalizeName(device.brand) === normalizeName(data.brand)
+      && normalizeName(device.model) === normalizeName(data.model));
+  if (duplicate) {
+    toast("Такое устройство уже есть в базе.", true);
+    return;
+  }
+  addOrUpdateDevice(data, id || null);
+  $("#device-dialog").close();
+  toast(id ? "Устройство обновлено." : "Устройство добавлено.");
+  render();
+});
+
+$("#preset-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const id = form.elements.id.value;
+  const variables = {};
+  $$("#preset-variables [data-preset-key]").forEach((input) => {
+    const key = input.closest(".variable-row").querySelector("span").textContent.slice(1, -1).trim();
+    variables[key] = input.value;
+  });
+  const name = form.elements.name.value.trim();
+  if (state.presets.some((preset) => preset.id !== Number(id) && normalizeName(preset.name) === normalizeName(name))) {
+    toast("Сервер с таким названием уже есть.", true);
+    return;
+  }
+  addOrUpdatePreset({ name, variables }, id || null);
+  $("#preset-dialog").close();
+  toast("Сервер сохранён.");
+  render();
+});
+
+let searchTimer;
+$("#search").addEventListener("input", () => {
+  if (state.view === "constructor" && $("#search").value.trim()) state.selectedBrand = "";
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(render, 160);
+});
+
+$$(".tab-nav").forEach((tab) => tab.addEventListener("click", () => {
+  if (tab.dataset.view === "constructor" && state.view === "constructor") {
+    state.selectedBrand = "";
+    state.ctorModelKey = "";
+    state.ctorCommandId = "";
+    $("#search").value = "";
+    persistDatabase();
+  }
+  state.view = tab.dataset.view;
+  render();
+}));
+
+document.addEventListener("click", async (event) => {
+  const closeButton = event.target.closest(".close-dialog");
+  if (closeButton) {
+    closeButton.closest("dialog").close();
+    return;
+  }
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  const { action, id } = button.dataset;
+  const device = state.devices.find((item) => item.id === Number(id));
+  const preset = state.presets.find((item) => item.id === Number(id));
+  try {
+    if (action === "reload") await loadData();
+    if (action === "select-brand") {
+      state.view = "constructor";
+      state.selectedBrand = button.dataset.brand || "";
+      state.ctorModelKey = "";
+      state.ctorCommandId = "";
+      state.ctorPortOverride = null;
+      state.ctorPassOverride = null;
+      state.ctorExtraVars = {};
+      persistDatabase();
+      render();
+    }
+    if (action === "open-hit") {
+      state.view = "constructor";
+      state.selectedBrand = button.dataset.brand || "";
+      state.ctorModelKey = button.dataset.modelKey || "";
+      state.ctorCommandId = button.dataset.commandId || "";
+      state.ctorPortOverride = null;
+      state.ctorPassOverride = null;
+      state.ctorExtraVars = {};
+      $("#search").value = "";
+      persistDatabase();
+      render();
+    }
+    if (action === "clear-brand") {
+      state.selectedBrand = "";
+      state.ctorModelKey = "";
+      state.ctorCommandId = "";
+      state.ctorPortOverride = null;
+      state.ctorPassOverride = null;
+      state.ctorExtraVars = {};
+      $("#search").value = "";
+      persistDatabase();
+      render();
+    }
+    if (action === "new-command") openCommandDialog();
+    if (action === "new-device") openDeviceDialog();
+    if (action === "new-preset") openPresetDialog();
+    if (action === "edit-device") openDeviceDialog(device);
+    if (action === "edit-preset") openPresetDialog(preset);
+    if (action === "delete-device") {
+      if (confirm(`Удалить ${device.brand} ${device.model} вместе со всеми командами?`)) {
+        state.devices = state.devices.filter((entry) => entry.id !== Number(id));
+        state.commands = state.commands.filter((entry) => entry.device_id !== Number(id));
+        state.catalogTree = convertPortsCatalog(state.portsCatalog, state.devices).brands;
+        persistDatabase();
+        toast("Устройство и его команды удалены.");
+        render();
+      }
+    }
+    if (action === "delete-preset") {
+      if (confirm(`Удалить сервер «${preset.name}»?`)) {
+        state.presets = state.presets.filter((entry) => entry.id !== Number(id));
+        if (state.activePresetId === String(id)) {
+          state.activePresetId = String(state.presets[0]?.id || "");
+          safeStorageSet("tracker-hub-preset", state.activePresetId);
+        }
+        persistDatabase();
+        toast("Сервер удалён.");
+        render();
+      }
+    }
+    if (action === "edit-command") {
+      openCommandDialog(getLocalCommands({ status: "all" }).find((item) => item.id === Number(id)));
+    }
+    if (action === "delete-command") {
+      if (confirm("Удалить эту команду?")) {
+        state.commands = state.commands.filter((entry) => entry.id !== Number(id));
+        persistDatabase();
+        toast("Команда удалена.");
+        render();
+      }
+    }
+    if (action === "add-variable") {
+      const key = prompt("Имя переменной без фигурных скобок:");
+      if (key && /^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) && !$$("#preset-variables [data-preset-key]").some((input) => input.closest(".variable-row").querySelector("span").textContent === `{${key}}`)) {
+        const row = document.createElement("label");
+        row.className = "variable-row";
+        row.innerHTML = `<span>{${escapeHtml(key)}}</span><input data-preset-key value="" aria-label="Значение ${escapeHtml(key)}"><button type="button" class="icon-button" data-action="remove-variable" aria-label="Удалить переменную">×</button>`;
+        $(".add-variable", $("#preset-variables")).before(row);
+      } else if (key) toast("Имя должно начинаться с латинской буквы и содержать только буквы, цифры и _.", true);
+    }
+    if (action === "remove-variable") button.closest(".variable-row").remove();
+  } catch (error) { showError(error); }
+});
+
+const refreshDbButton = $("#refresh-db-button");
+if (refreshDbButton) {
+  refreshDbButton.addEventListener("click", async () => {
+    if (refreshDbButton.disabled) return;
+    refreshDbButton.disabled = true;
+    refreshDbButton.classList.add("is-loading");
+    try {
+      await refreshDatabaseFromNetwork();
+    } catch (error) {
+      showError(error);
+    } finally {
+      refreshDbButton.disabled = false;
+      refreshDbButton.classList.remove("is-loading");
+    }
+  });
+}
+
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    $("#search").focus();
+  }
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+}
+
+loadData().catch(showError);
