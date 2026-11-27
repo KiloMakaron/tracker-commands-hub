@@ -17,12 +17,25 @@ const state = {
   activePresetId: "",
   databaseVersion: 1,
   portsCatalog: null,
+  ctorSimSlot: null,
+  gateway: null,
+  gatewaySending: false,
+  gatewayChecking: false,
+  gatewayStatus: { text: "", tone: "neutral" },
+  inboxMessages: [],
+  inboxPollTimer: null,
+  inboxPollDeadline: 0,
+  inboxPollBaselineIds: new Set(),
+  inboxPollBaselineTime: 0,
+  inboxPollPhoneDigits: "",
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const CUSTOM_OPTION = "__custom__";
 const STORAGE_KEY = "tracker_hub_static_db_v1";
+const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
+const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
 let storageWarningShown = false;
 const variableLabels = {
@@ -57,6 +70,140 @@ function safeStorageSet(key, value) {
   } catch {
     return false;
   }
+}
+
+function defaultGatewayState() {
+  return {
+    proxyUrl: DEFAULT_SMS_PROXY_URL,
+    username: "",
+    password: "",
+    simNumber: 2,
+    recentPhones: [],
+    history: [],
+  };
+}
+
+function loadGatewaySettings() {
+  const fallback = defaultGatewayState();
+  const raw = safeStorageGet(SMS_GATEWAY_STORAGE_KEY);
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      proxyUrl: typeof parsed.proxyUrl === "string" && parsed.proxyUrl.trim() ? parsed.proxyUrl.trim() : DEFAULT_SMS_PROXY_URL,
+      username: typeof parsed.username === "string" ? parsed.username : "",
+      password: typeof parsed.password === "string" ? parsed.password : "",
+      simNumber: Number(parsed.simNumber) === 1 ? 1 : 2,
+      recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 25) : [],
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveGatewaySettings() {
+  if (!state.gateway) state.gateway = loadGatewaySettings();
+  const sanitizedHistory = (state.gateway.history || []).slice(0, 25).map((item) => ({
+    id: String(item.id || ""),
+    direction: item.direction === "in" ? "in" : "out",
+    phone: String(item.phone || ""),
+    text: String(item.text || ""),
+    timestamp: String(item.timestamp || ""),
+    simNumber: Number(item.simNumber) === 1 ? 1 : 2,
+    status: String(item.status || ""),
+  }));
+  const saved = safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify({
+    proxyUrl: state.gateway.proxyUrl || DEFAULT_SMS_PROXY_URL,
+    username: state.gateway.username || "",
+    password: state.gateway.password || "",
+    simNumber: Number(state.gateway.simNumber) === 1 ? 1 : 2,
+    recentPhones: (state.gateway.recentPhones || []).slice(0, 8),
+    history: sanitizedHistory,
+  }));
+  if (!saved && !storageWarningShown) {
+    storageWarningShown = true;
+    toast("Настройки шлюза действуют до закрытия страницы: localStorage недоступен.", true);
+  }
+  updateGatewayIndicator();
+  return saved;
+}
+
+function isGatewayConfigured() {
+  const gw = state.gateway || loadGatewaySettings();
+  return Boolean(gw.proxyUrl?.trim() && gw.username?.trim() && gw.password);
+}
+
+function updateGatewayIndicator() {
+  const dot = $("#gateway-status-dot");
+  const btn = $("#sms-gateway-button");
+  const configured = isGatewayConfigured();
+  if (dot) dot.classList.toggle("is-ready", configured);
+  if (btn) {
+    btn.title = configured ? "SMS-шлюз настроен" : "Настройки SMS-шлюза (не настроен)";
+    btn.setAttribute("aria-label", btn.title);
+  }
+}
+
+function normalizePhoneForSend(raw = "") {
+  const cleaned = String(raw).trim().replace(/[\s()-]/g, "");
+  if (!cleaned) return "";
+  let candidate = cleaned;
+  if (/^8\d{10}$/.test(candidate)) {
+    candidate = `+7${candidate.slice(1)}`;
+  } else if (/^7\d{10}$/.test(candidate)) {
+    candidate = `+${candidate}`;
+  } else if (/^9\d{9}$/.test(candidate)) {
+    candidate = `+7${candidate}`;
+  } else if (/^\d{10,15}$/.test(candidate)) {
+    candidate = `+${candidate}`;
+  }
+  return /^\+\d{10,15}$/.test(candidate) ? candidate : "";
+}
+
+function normalizePhoneDigits(raw = "") {
+  const digits = String(raw).replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("8")) return `7${digits.slice(1)}`;
+  return digits;
+}
+
+function encodeBasicAuth(username, password) {
+  const bytes = new TextEncoder().encode(`${username}:${password}`);
+  let binary = "";
+  bytes.forEach((b) => { binary += String.fromCharCode(b); });
+  return `Basic ${btoa(binary)}`;
+}
+
+function formatGatewayTime(isoOrDate) {
+  if (!isoOrDate) return "—";
+  const date = new Date(isoOrDate);
+  if (Number.isNaN(date.getTime())) return String(isoOrDate);
+  return date.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function addRecentPhone(normalizedPhone) {
+  if (!normalizedPhone) return;
+  const list = (state.gateway.recentPhones || []).filter(
+    (item) => normalizePhoneDigits(item) !== normalizePhoneDigits(normalizedPhone),
+  );
+  list.unshift(normalizedPhone);
+  state.gateway.recentPhones = list.slice(0, 8);
+  saveGatewaySettings();
+}
+
+function appendGatewayHistory(entry) {
+  const current = state.gateway.history || [];
+  const exists = entry.id && current.some((item) => item.id === entry.id && item.direction === entry.direction);
+  if (exists) return false;
+  state.gateway.history = [entry, ...current].slice(0, 25);
+  saveGatewaySettings();
+  return true;
 }
 
 function normalizeDatabase(database) {
@@ -294,6 +441,8 @@ function showError(error) {
 }
 
 async function loadData({ forceDatabase = false } = {}) {
+  state.gateway = loadGatewaySettings();
+  updateGatewayIndicator();
   const cachedRaw = safeStorageGet(STORAGE_KEY);
   let cached = null;
   try {
@@ -486,8 +635,293 @@ function updateConstructorOutput(modelObj, commandObj) {
   const assembled = assemble(commandObj.template, currentCtorValues(preset, modelObj));
   output.textContent = assembled;
   if (smsBtn) {
-    const number = ($("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
+    const number = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
     smsBtn.href = `sms:${number.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
+  }
+}
+
+function renderGatewayStatusHtml() {
+  const isPolling = Boolean(state.inboxPollTimer);
+  const text = state.gatewayStatus?.text || "";
+  if (!text && !isPolling) return "";
+  const toneClass = state.gatewayStatus?.tone === "success"
+    ? " is-success"
+    : state.gatewayStatus?.tone === "error"
+      ? " is-error"
+      : "";
+  return `<div class="ctor-gateway-status${toneClass}" id="ctor-gateway-status">
+    <span>${escapeHtml(text || "Ожидание ответа от трекера…")}</span>
+    ${isPolling ? '<button type="button" class="text-button" id="ctor-stop-poll-btn">Остановить</button>' : ""}
+  </div>`;
+}
+
+function getFilteredInboxMessages(phoneRaw) {
+  const targetDigits = normalizePhoneDigits(phoneRaw);
+  const list = state.inboxMessages || [];
+  if (!targetDigits) return list;
+  return list.filter((msg) => normalizePhoneDigits(msg.from) === targetDigits);
+}
+
+function renderInboxMessagesHtml(phoneRaw) {
+  const targetDigits = normalizePhoneDigits(phoneRaw);
+  const filtered = getFilteredInboxMessages(phoneRaw);
+  const itemsHtml = filtered.length
+    ? filtered.map((msg) => `<article class="ctor-inbox-item">
+        <div class="ctor-inbox-meta">
+          <span>${escapeHtml(msg.from || "Неизвестный номер")} · SIM ${escapeHtml(String(msg.simNumber || "?"))} · ${escapeHtml(formatGatewayTime(msg.receivedAt))}</span>
+          <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(msg.text || "")}">Копировать</button>
+        </div>
+        <p class="ctor-inbox-text">${escapeHtml(msg.text || "")}</p>
+      </article>`).join("")
+    : `<div class="empty-inline">${targetDigits ? "Входящих ответов от этого номера пока нет." : "Введите номер телефона или нажмите «Проверить ответ»."}</div>`;
+  return `<div class="ctor-inbox-block" id="ctor-inbox-block">
+    <div class="ctor-inbox-header">
+      <span>Входящие ответы ${targetDigits ? `(${filtered.length})` : `(все: ${filtered.length})`}</span>
+    </div>
+    <div class="ctor-inbox-list">${itemsHtml}</div>
+  </div>`;
+}
+
+function renderGatewayHistoryHtml() {
+  const history = state.gateway?.history || [];
+  if (!history.length) return "";
+  return `<details class="ctor-history-block" id="ctor-history-block">
+    <summary>Журнал отправок и ответов (${history.length})</summary>
+    <div class="ctor-history-list">${history.map((item) => `<article class="ctor-history-item">
+      <div class="ctor-history-meta">
+        <span>${item.direction === "in" ? "← Входящее" : "→ Отправлено"} · ${escapeHtml(item.phone || "—")} · SIM ${escapeHtml(String(item.simNumber || 2))} · ${escapeHtml(formatGatewayTime(item.timestamp))}</span>
+        <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(item.text || "")}">Копировать</button>
+      </div>
+      <p class="ctor-history-text">${escapeHtml(item.text || "")}</p>
+    </article>`).join("")}</div>
+  </details>`;
+}
+
+function updateGatewayUi() {
+  if (state.view !== "constructor") return;
+  const phoneVal = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
+  const statusHost = $("#ctor-gateway-status-host");
+  const inboxHost = $("#ctor-inbox-host");
+  const historyHost = $("#ctor-history-host");
+  const sendBtn = $("#ctor-send-gateway-btn");
+  const checkBtn = $("#ctor-check-inbox-btn");
+  if (sendBtn) {
+    sendBtn.disabled = state.gatewaySending;
+    sendBtn.textContent = state.gatewaySending ? "Отправка…" : "Отправить SMS";
+  }
+  if (checkBtn) {
+    checkBtn.disabled = state.gatewayChecking;
+    checkBtn.textContent = state.gatewayChecking ? "Проверка…" : "Проверить ответ";
+  }
+  if (statusHost) statusHost.innerHTML = renderGatewayStatusHtml();
+  if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(phoneVal);
+  if (historyHost) historyHost.innerHTML = renderGatewayHistoryHtml();
+}
+
+function stopInboxPolling(reasonText = "", tone = "neutral") {
+  if (state.inboxPollTimer) {
+    clearTimeout(state.inboxPollTimer);
+    state.inboxPollTimer = null;
+  }
+  if (reasonText) state.gatewayStatus = { text: reasonText, tone };
+  updateGatewayUi();
+}
+
+function normalizeInboxPayload(payload) {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : (Array.isArray(payload?.messages) ? payload.messages : []);
+  return rawList.map((item, idx) => ({
+    id: String(item?.id ?? `${item?.from || ""}_${item?.receivedAt || idx}`),
+    from: String(item?.from || ""),
+    text: String(item?.text || ""),
+    receivedAt: item?.receivedAt || "",
+    simNumber: item?.simNumber ?? "",
+  }));
+}
+
+async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
+  if (!isGatewayConfigured()) {
+    if (!silent) openGatewayDialog("Заполните URL прокси, логин и пароль для проверки ответов.");
+    return null;
+  }
+  const gw = state.gateway;
+  const baseUrl = gw.proxyUrl.replace(/\/+$/, "");
+  state.gatewayChecking = true;
+  if (!silent) {
+    state.gatewayStatus = { text: "Проверяем входящие сообщения…", tone: "neutral" };
+  }
+  updateGatewayUi();
+  try {
+    const response = await fetch(`${baseUrl}/inbox?phone=&limit=20`, {
+      method: "GET",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: encodeBasicAuth(gw.username, gw.password),
+      },
+    });
+    if (response.status === 404) {
+      stopInboxPolling("Приёмник входящих не настроен на сервере", "neutral");
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(`Ошибка проверки входящих: HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    const messages = normalizeInboxPayload(data);
+    state.inboxMessages = messages;
+
+    const targetDigits = normalizePhoneDigits(phoneRaw);
+    messages.forEach((msg) => {
+      if (!targetDigits || normalizePhoneDigits(msg.from) === targetDigits) {
+        appendGatewayHistory({
+          id: msg.id,
+          direction: "in",
+          phone: msg.from,
+          text: msg.text,
+          timestamp: msg.receivedAt || new Date().toISOString(),
+          simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
+          status: "Получено",
+        });
+      }
+    });
+
+    if (!silent) {
+      const count = getFilteredInboxMessages(phoneRaw).length;
+      state.gatewayStatus = {
+        text: count ? `Найдено входящих по номеру: ${count}` : "Новых ответов от трекера пока нет.",
+        tone: "neutral",
+      };
+    }
+    return messages;
+  } catch (error) {
+    if (!silent) {
+      state.gatewayStatus = { text: error.message || "Не удалось проверить входящие.", tone: "error" };
+      showError(error);
+    }
+    return null;
+  } finally {
+    state.gatewayChecking = false;
+    updateGatewayUi();
+  }
+}
+
+function startInboxPolling(normalizedPhone) {
+  stopInboxPolling();
+  const targetDigits = normalizePhoneDigits(normalizedPhone);
+  state.inboxPollPhoneDigits = targetDigits;
+  state.inboxPollDeadline = Date.now() + 60000;
+  state.inboxPollBaselineTime = Date.now();
+  state.inboxPollBaselineIds = new Set(
+    (state.inboxMessages || [])
+      .filter((msg) => normalizePhoneDigits(msg.from) === targetDigits)
+      .map((msg) => msg.id),
+  );
+
+  const scheduleNext = () => {
+    const remainingSec = Math.max(0, Math.ceil((state.inboxPollDeadline - Date.now()) / 1000));
+    if (remainingSec <= 0) {
+      stopInboxPolling("Автоопрос завершён (60 сек). Новых ответов пока нет.", "neutral");
+      return;
+    }
+    state.gatewayStatus = {
+      text: `SMS отправлено. Ждём ответ трекера (осталось ~${remainingSec} сек)…`,
+      tone: "neutral",
+    };
+    updateGatewayUi();
+    state.inboxPollTimer = setTimeout(async () => {
+      if (!state.inboxPollTimer) return;
+      const messages = await fetchInboxMessages({ phoneRaw: normalizedPhone, silent: true });
+      if (messages === null && !state.inboxPollTimer) return;
+      const matched = (messages || []).filter((msg) => normalizePhoneDigits(msg.from) === targetDigits);
+      const hasNew = matched.some((msg) => {
+        if (!state.inboxPollBaselineIds.has(msg.id)) return true;
+        const msgTime = msg.receivedAt ? new Date(msg.receivedAt).getTime() : 0;
+        return msgTime > state.inboxPollBaselineTime;
+      });
+      if (hasNew) {
+        stopInboxPolling("Получен новый ответ от трекера!", "success");
+        toast("Получен ответ от трекера.");
+        return;
+      }
+      scheduleNext();
+    }, 5000);
+  };
+
+  scheduleNext();
+}
+
+async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
+  const trimmedText = String(messageText || "").trim();
+  if (!trimmedText) {
+    toast("Текст команды пуст.", true);
+    return;
+  }
+  const normalizedPhone = normalizePhoneForSend(phoneRaw);
+  if (!normalizedPhone) {
+    toast("Укажите корректный номер телефона (10–15 цифр, например +79001234567).", true);
+    $("#ctor-gateway-phone")?.focus();
+    return;
+  }
+  if (!isGatewayConfigured()) {
+    openGatewayDialog("Заполните URL прокси, логин и пароль для отправки через SMS-шлюз.");
+    return;
+  }
+  if (trimmedText.includes("{")) {
+    const confirmed = confirm("В итоговом тексте команды остались незаполненные плейсхолдеры вида {...}. Всё равно отправить SMS?");
+    if (!confirmed) return;
+  }
+
+  const gw = state.gateway;
+  const baseUrl = gw.proxyUrl.replace(/\/+$/, "");
+  const chosenSim = Number(simNumber) === 1 ? 1 : 2;
+  state.gatewaySending = true;
+  state.gatewayStatus = { text: `Отправка SMS на ${normalizedPhone} (SIM ${chosenSim})…`, tone: "neutral" };
+  updateGatewayUi();
+
+  try {
+    const response = await fetch(`${baseUrl}/3rdparty/v1/message`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: encodeBasicAuth(gw.username, gw.password),
+      },
+      body: JSON.stringify({
+        message: trimmedText,
+        phoneNumbers: [normalizedPhone],
+        simNumber: chosenSim,
+      }),
+    });
+    if (response.status !== 200 && response.status !== 202) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const errBody = await response.json();
+        detail = errBody?.message || errBody?.detail || detail;
+      } catch { /* ignore */ }
+      throw new Error(`Ошибка отправки SMS: ${detail}`);
+    }
+
+    safeStorageSet("tracker-hub-sim", normalizedPhone);
+    if ($("#ctor-sim-input")) $("#ctor-sim-input").value = normalizedPhone;
+    if ($("#ctor-gateway-phone")) $("#ctor-gateway-phone").value = normalizedPhone;
+    addRecentPhone(normalizedPhone);
+    appendGatewayHistory({
+      id: `out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      direction: "out",
+      phone: normalizedPhone,
+      text: trimmedText,
+      timestamp: new Date().toISOString(),
+      simNumber: chosenSim,
+      status: `Отправлено (HTTP ${response.status})`,
+    });
+    state.gatewaySending = false;
+    toast(`SMS отправлено на ${normalizedPhone} (SIM ${chosenSim}).`);
+    startInboxPolling(normalizedPhone);
+  } catch (error) {
+    state.gatewaySending = false;
+    state.gatewayStatus = { text: error.message || "Не удалось отправить SMS.", tone: "error" };
+    updateGatewayUi();
+    showError(error);
   }
 }
 
@@ -530,6 +964,8 @@ function renderConstructor(panel, models, activeModel, commands) {
     ? assemble(activeCommand.template, currentCtorValues(preset, activeModel))
     : "";
   const smsHref = `sms:${simValue.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
+  const recentPhones = state.gateway?.recentPhones || [];
+  const activeSimSlot = Number(state.ctorSimSlot ?? state.gateway?.simNumber ?? 2) === 1 ? 1 : 2;
 
   panel.innerHTML = `<div class="ctor-shell">
     <div class="ctor-topbar">
@@ -593,10 +1029,35 @@ function renderConstructor(panel, models, activeModel, commands) {
     <section class="ctor-step">
       <h2 class="ctor-step-title">4. Готовая SMS</h2>
       <output class="ctor-result" id="ctor-result-text">${escapeHtml(assembled || "Выберите или добавьте команду")}</output>
+      <div class="ctor-gateway-row">
+        <label class="ctor-field">Номер получателя
+          <input id="ctor-gateway-phone" type="tel" inputmode="tel" list="ctor-phone-datalist" value="${escapeHtml(simValue)}" placeholder="+7 900 000-00-00">
+          <datalist id="ctor-phone-datalist">
+            ${recentPhones.map((p) => `<option value="${escapeHtml(p)}"></option>`).join("")}
+          </datalist>
+        </label>
+        <label class="ctor-field">Недавние номера
+          <select id="ctor-phone-history-select" ${recentPhones.length ? "" : "disabled"}>
+            <option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>
+            ${recentPhones.map((p) => `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="ctor-field">Слот SIM
+          <select id="ctor-gateway-sim">
+            <option value="1" ${activeSimSlot === 1 ? "selected" : ""}>SIM 1</option>
+            <option value="2" ${activeSimSlot === 2 ? "selected" : ""}>SIM 2</option>
+          </select>
+        </label>
+      </div>
       <div class="ctor-actions">
         <button type="button" class="button button-secondary" id="ctor-copy-btn" ${!activeCommand ? "disabled" : ""}>Копировать</button>
-        <a class="button button-primary" id="ctor-sms-btn" href="${escapeHtml(smsHref)}" ${!activeCommand ? 'aria-disabled="true"' : ""}>SMS ↗</a>
+        <button type="button" class="button button-primary" id="ctor-send-gateway-btn" ${!activeCommand || state.gatewaySending ? "disabled" : ""}>${state.gatewaySending ? "Отправка…" : "Отправить SMS"}</button>
+        <button type="button" class="button button-secondary" id="ctor-check-inbox-btn" ${state.gatewayChecking ? "disabled" : ""}>${state.gatewayChecking ? "Проверка…" : "Проверить ответ"}</button>
+        <a class="button button-secondary" id="ctor-sms-btn" href="${escapeHtml(smsHref)}" ${!activeCommand ? 'aria-disabled="true"' : ""}>SMS ↗</a>
       </div>
+      <div id="ctor-gateway-status-host">${renderGatewayStatusHtml()}</div>
+      <div id="ctor-inbox-host">${renderInboxMessagesHtml(simValue)}</div>
+      <div id="ctor-history-host">${renderGatewayHistoryHtml()}</div>
       ${activeCommand ? `<div class="ctor-manage">
         <button type="button" class="text-button" data-action="edit-command" data-id="${activeCommand.id}">✎ Изменить шаблон</button>
       </div>` : ""}
@@ -651,10 +1112,31 @@ function renderConstructor(panel, models, activeModel, commands) {
   passInput.addEventListener("input", syncPassword);
   passInput.addEventListener("change", syncPassword);
 
-  $("#ctor-sim-input").addEventListener("input", (event) => {
-    safeStorageSet("tracker-hub-sim", event.target.value);
+  const syncPhoneInputs = (value, sourceId) => {
+    safeStorageSet("tracker-hub-sim", value);
+    if (sourceId !== "ctor-sim-input" && $("#ctor-sim-input")) $("#ctor-sim-input").value = value;
+    if (sourceId !== "ctor-gateway-phone" && $("#ctor-gateway-phone")) $("#ctor-gateway-phone").value = value;
     persistDatabase();
     updateConstructorOutput(activeModel, activeCommand);
+    const inboxHost = $("#ctor-inbox-host");
+    if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(value);
+  };
+
+  $("#ctor-sim-input").addEventListener("input", (event) => {
+    syncPhoneInputs(event.target.value, "ctor-sim-input");
+  });
+
+  $("#ctor-gateway-phone").addEventListener("input", (event) => {
+    syncPhoneInputs(event.target.value, "ctor-gateway-phone");
+  });
+
+  $("#ctor-phone-history-select").addEventListener("change", (event) => {
+    if (!event.target.value) return;
+    syncPhoneInputs(event.target.value, "ctor-phone-history-select");
+  });
+
+  $("#ctor-gateway-sim").addEventListener("change", (event) => {
+    state.ctorSimSlot = Number(event.target.value) === 1 ? 1 : 2;
   });
 
   $("#ctor-command-select").addEventListener("change", (event) => {
@@ -676,6 +1158,20 @@ function renderConstructor(panel, models, activeModel, commands) {
     if (!text) return;
     await copyText(text);
     toast(text.includes("{") ? "Скопировано; проверьте незаполненные переменные." : "Скопировано.");
+  });
+
+  $("#ctor-send-gateway-btn").addEventListener("click", async () => {
+    if (!activeCommand || state.gatewaySending) return;
+    const phone = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || "").trim();
+    const messageText = $("#ctor-result-text")?.textContent || "";
+    const simSlot = Number($("#ctor-gateway-sim")?.value || state.gateway?.simNumber || 2);
+    await sendSmsViaGateway(phone, messageText, simSlot);
+  });
+
+  $("#ctor-check-inbox-btn").addEventListener("click", async () => {
+    if (state.gatewayChecking) return;
+    const phone = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || "").trim();
+    await fetchInboxMessages({ phoneRaw: phone, silent: false });
   });
 
   $("#ctor-sms-btn").addEventListener("click", (event) => {
@@ -1472,8 +1968,112 @@ document.addEventListener("click", async (event) => {
       } else if (key) toast("Имя должно начинаться с латинской буквы и содержать только буквы, цифры и _.", true);
     }
     if (action === "remove-variable") button.closest(".variable-row").remove();
+    if (action === "copy-inbox-text") {
+      const text = button.dataset.text || "";
+      if (text) {
+        await copyText(text);
+        toast("Ответ скопирован.");
+      }
+    }
   } catch (error) { showError(error); }
 });
+
+document.addEventListener("click", (event) => {
+  if (event.target?.id === "ctor-stop-poll-btn") {
+    stopInboxPolling("Автоопрос остановлен.", "neutral");
+  }
+});
+
+function openGatewayDialog(hintMessage = "") {
+  const gw = state.gateway || loadGatewaySettings();
+  state.gateway = gw;
+  const dialog = $("#sms-gateway-dialog");
+  const form = $("#sms-gateway-form");
+  const hint = $("#sms-gateway-hint");
+  const passInput = $("#gateway-password-input");
+  const toggleBtn = $("#toggle-gateway-password");
+  if (!dialog || !form) return;
+
+  form.elements.proxyUrl.value = gw.proxyUrl || DEFAULT_SMS_PROXY_URL;
+  form.elements.username.value = gw.username || "";
+  form.elements.password.value = gw.password || "";
+  form.elements.simNumber.value = String(Number(gw.simNumber) === 1 ? 1 : 2);
+  if (passInput) passInput.type = "password";
+  if (toggleBtn) toggleBtn.textContent = "Показать";
+
+  if (hint) {
+    hint.textContent = hintMessage;
+    hint.hidden = !hintMessage;
+  }
+  dialog.showModal();
+}
+
+const smsGatewayButton = $("#sms-gateway-button");
+if (smsGatewayButton) {
+  smsGatewayButton.addEventListener("click", () => openGatewayDialog());
+}
+
+const toggleGatewayPasswordBtn = $("#toggle-gateway-password");
+if (toggleGatewayPasswordBtn) {
+  toggleGatewayPasswordBtn.addEventListener("click", () => {
+    const input = $("#gateway-password-input");
+    if (!input) return;
+    const nextVisible = input.type === "password";
+    input.type = nextVisible ? "text" : "password";
+    toggleGatewayPasswordBtn.textContent = nextVisible ? "Скрыть" : "Показать";
+  });
+}
+
+const clearGatewayCredsBtn = $("#clear-gateway-creds");
+if (clearGatewayCredsBtn) {
+  clearGatewayCredsBtn.addEventListener("click", () => {
+    stopInboxPolling();
+    state.gateway = {
+      ...defaultGatewayState(),
+      recentPhones: state.gateway?.recentPhones || [],
+      history: state.gateway?.history || [],
+    };
+    saveGatewaySettings();
+    const form = $("#sms-gateway-form");
+    if (form) {
+      form.elements.proxyUrl.value = DEFAULT_SMS_PROXY_URL;
+      form.elements.username.value = "";
+      form.elements.password.value = "";
+      form.elements.simNumber.value = "2";
+    }
+    const hint = $("#sms-gateway-hint");
+    if (hint) hint.hidden = true;
+    toast("Доступы SMS-шлюза очищены.");
+  });
+}
+
+const smsGatewayForm = $("#sms-gateway-form");
+if (smsGatewayForm) {
+  smsGatewayForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(smsGatewayForm));
+    const proxyUrl = String(data.proxyUrl || "").trim().replace(/\/+$/, "");
+    const username = String(data.username || "").trim();
+    const password = String(data.password || "");
+    const simNumber = Number(data.simNumber) === 1 ? 1 : 2;
+    if (!proxyUrl || !username || !password) {
+      toast("Укажите URL прокси, логин и пароль.", true);
+      return;
+    }
+    state.gateway = {
+      ...(state.gateway || loadGatewaySettings()),
+      proxyUrl,
+      username,
+      password,
+      simNumber,
+    };
+    state.ctorSimSlot = simNumber;
+    saveGatewaySettings();
+    $("#sms-gateway-dialog")?.close();
+    toast("Настройки SMS-шлюза сохранены.");
+    if (state.view === "constructor") render();
+  });
+}
 
 const refreshDbButton = $("#refresh-db-button");
 if (refreshDbButton) {

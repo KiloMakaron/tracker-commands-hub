@@ -16,12 +16,20 @@
       <span class="brand-mark" aria-hidden="true">⌁</span>
       <span><strong>Tracker Commands Hub</strong><small>Офлайн-конструктор SMS-команд</small></span>
     </a>
-    <button type="button" id="refresh-db-button" class="icon-button topbar-refresh" title="Обновить базу из сети" aria-label="Обновить базу из сети">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-        <polyline points="21 3 21 9 15 9" />
-      </svg>
-    </button>
+    <div class="topbar-actions">
+      <button type="button" id="sms-gateway-button" class="icon-button topbar-gateway" title="Настройки SMS-шлюза" aria-label="Настройки SMS-шлюза">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+        <span class="gateway-status-dot" id="gateway-status-dot" aria-hidden="true"></span>
+      </button>
+      <button type="button" id="refresh-db-button" class="icon-button topbar-refresh" title="Обновить базу из сети" aria-label="Обновить базу из сети">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <polyline points="21 3 21 9 15 9" />
+        </svg>
+      </button>
+    </div>
   </header>
 
   <main class="shell">
@@ -107,6 +115,42 @@
       <div class="variables-grid" id="preset-variables"></div>
       <p class="form-hint">Значения сохраняются в локальной базе.</p>
       <div class="modal-actions"><button type="button" class="button button-secondary close-dialog">Отмена</button><button class="button button-primary">Сохранить сервер</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="sms-gateway-dialog" class="modal">
+    <form id="sms-gateway-form" class="modal-card">
+      <div class="modal-heading">
+        <h2>Настройки SMS-шлюза</h2>
+        <button type="button" class="icon-button close-dialog" aria-label="Закрыть">×</button>
+      </div>
+      <p class="gateway-hint" id="sms-gateway-hint" hidden></p>
+      <label>URL прокси
+        <input name="proxyUrl" type="url" required placeholder="https://204-44-125-5.sslip.io/sms-proxy" autocomplete="url">
+      </label>
+      <label>Логин
+        <input name="username" required maxlength="120" placeholder="Логин SMS Gate" autocomplete="username">
+      </label>
+      <label>Пароль
+        <div class="password-field">
+          <input id="gateway-password-input" name="password" type="password" required maxlength="240" placeholder="Пароль SMS Gate" autocomplete="current-password">
+          <button type="button" id="toggle-gateway-password" class="button button-secondary password-toggle" aria-label="Показать пароль">Показать</button>
+        </div>
+      </label>
+      <label>Слот SIM по умолчанию
+        <select name="simNumber">
+          <option value="1">SIM 1</option>
+          <option value="2" selected>SIM 2</option>
+        </select>
+      </label>
+      <p class="form-hint">Данные хранятся только в localStorage вашего браузера и не попадают в код или базу команд.</p>
+      <div class="modal-actions modal-actions-split">
+        <button type="button" id="clear-gateway-creds" class="button button-secondary danger-text">Очистить доступы</button>
+        <div class="modal-actions-group">
+          <button type="button" class="button button-secondary close-dialog">Закрыть</button>
+          <button type="submit" class="button button-primary">Сохранить</button>
+        </div>
+      </div>
     </form>
   </dialog>
 

@@ -125,6 +125,28 @@ a { color: inherit; }
 .icon-button:hover { border-color: var(--green); background: var(--green-pale); color: var(--green-dark); }
 .topbar .icon-button:hover { color: #fff; background: #326a4b; border-color: #9ec0ac; }
 .topbar .icon-button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.topbar-gateway {
+  position: relative;
+}
+.gateway-status-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #214f39;
+  background: var(--amber);
+}
+.gateway-status-dot.is-ready {
+  background: #46e08b;
+}
 .topbar-refresh { flex-shrink: 0; }
 .topbar-refresh svg { display: block; transition: transform .2s ease; }
 .topbar-refresh:hover:not(:disabled) svg { transform: rotate(24deg); }
@@ -722,12 +744,123 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 }
 .ctor-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 .ctor-actions .button {
   min-height: 48px;
-  font-size: 15px;
+  font-size: 14px;
+}
+.ctor-gateway-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(130px, .7fr) 110px;
+  gap: 10px;
+  align-items: end;
+}
+.ctor-gateway-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.ctor-gateway-status.is-success {
+  border-color: #9ecbb0;
+  background: #eef8f2;
+  color: var(--green-dark);
+}
+.ctor-gateway-status.is-error {
+  border-color: #dfada8;
+  background: #fdf2f1;
+  color: var(--red);
+}
+.ctor-inbox-block,
+.ctor-history-block {
+  display: grid;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.ctor-inbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.ctor-inbox-list,
+.ctor-history-list {
+  display: grid;
+  gap: 8px;
+}
+.ctor-inbox-item,
+.ctor-history-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+}
+.ctor-inbox-meta,
+.ctor-history-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ctor-inbox-text,
+.ctor-history-text {
+  margin: 0;
+  font: 13px/1.45 ui-monospace, "Cascadia Code", Consolas, monospace;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ctor-history-block summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-soft);
+}
+.password-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.password-toggle {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.gateway-hint {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #e6c66b;
+  border-radius: 4px;
+  background: #fff9e6;
+  color: var(--amber-ink);
+  font-size: 13px;
+}
+.modal-actions-split {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.modal-actions-group {
+  display: flex;
+  gap: 8px;
 }
 .ctor-manage {
   display: flex;
@@ -763,6 +896,7 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 @media (max-width: 700px) {
   .ctor-grid-2,
   .ctor-server-row,
+  .ctor-gateway-row,
   .ctor-actions {
     grid-template-columns: 1fr;
   }
