@@ -145,25 +145,38 @@ function updateGatewayIndicator() {
   }
 }
 
-function normalizePhoneForSend(raw = "") {
-  const cleaned = String(raw).trim().replace(/[\s()-]/g, "");
-  if (!cleaned) return "";
-  let candidate = cleaned;
-  if (/^8\d{10}$/.test(candidate)) {
-    candidate = `+7${candidate.slice(1)}`;
-  } else if (/^7\d{10}$/.test(candidate)) {
-    candidate = `+${candidate}`;
-  } else if (/^9\d{9}$/.test(candidate)) {
-    candidate = `+7${candidate}`;
-  } else if (/^\d{10,15}$/.test(candidate)) {
-    candidate = `+${candidate}`;
+function normalizePhoneInput(raw = "") {
+  const value = String(raw).trim();
+  if (!value) return "";
+  const cleaned = value.replace(/[^\d+]/g, "");
+  const hasPlus = cleaned.startsWith("+");
+  const digits = cleaned.replace(/\D/g, "");
+  if (!digits) return hasPlus ? "+" : "";
+  if (digits.length === 11 && digits.startsWith("8")) {
+    return `+7${digits.slice(1)}`;
   }
+  if (digits.length === 10 && digits.startsWith("9")) {
+    return `+7${digits}`;
+  }
+  if (!hasPlus) {
+    if (digits.length === 11 && digits.startsWith("7")) return `+${digits}`;
+    if (digits.length >= 10 && digits.length <= 15) return `+${digits}`;
+    return digits;
+  }
+  return `+${digits}`;
+}
+
+function normalizePhoneForSend(raw = "") {
+  const normalized = normalizePhoneInput(raw);
+  if (!normalized) return "";
+  const candidate = normalized.startsWith("+") ? normalized : `+${normalized}`;
   return /^\+\d{10,15}$/.test(candidate) ? candidate : "";
 }
 
 function normalizePhoneDigits(raw = "") {
   const digits = String(raw).replace(/\D/g, "");
   if (digits.length === 11 && digits.startsWith("8")) return `7${digits.slice(1)}`;
+  if (digits.length === 10 && digits.startsWith("9")) return `7${digits}`;
   return digits;
 }
 
@@ -199,7 +212,15 @@ function addRecentPhone(normalizedPhone) {
 
 function appendGatewayHistory(entry) {
   const current = state.gateway.history || [];
-  const exists = entry.id && current.some((item) => item.id === entry.id && item.direction === entry.direction);
+  const entryDigits = normalizePhoneDigits(entry.phone);
+  const exists = current.some((item) => {
+    if (item.direction !== entry.direction) return false;
+    if (entry.id && item.id === entry.id) return true;
+    return entry.direction === "in"
+      && normalizePhoneDigits(item.phone) === entryDigits
+      && String(item.timestamp || "").trim() === String(entry.timestamp || "").trim()
+      && String(item.text || "").trim() === String(entry.text || "").trim();
+  });
   if (exists) return false;
   state.gateway.history = [entry, ...current].slice(0, 25);
   saveGatewaySettings();
@@ -635,7 +656,7 @@ function updateConstructorOutput(modelObj, commandObj) {
   const assembled = assemble(commandObj.template, currentCtorValues(preset, modelObj));
   output.textContent = assembled;
   if (smsBtn) {
-    const number = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
+    const number = ($("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
     smsBtn.href = `sms:${number.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
   }
 }
@@ -657,13 +678,14 @@ function renderGatewayStatusHtml() {
 
 function getFilteredInboxMessages(phoneRaw) {
   const targetDigits = normalizePhoneDigits(phoneRaw);
-  const list = state.inboxMessages || [];
-  if (!targetDigits) return list;
+  const list = deduplicateInboxMessages(state.inboxMessages || []);
+  if (targetDigits.length < 10) return list;
   return list.filter((msg) => normalizePhoneDigits(msg.from) === targetDigits);
 }
 
 function renderInboxMessagesHtml(phoneRaw) {
   const targetDigits = normalizePhoneDigits(phoneRaw);
+  const hasFullPhone = targetDigits.length >= 10;
   const filtered = getFilteredInboxMessages(phoneRaw);
   const itemsHtml = filtered.length
     ? filtered.map((msg) => `<article class="ctor-inbox-item">
@@ -673,10 +695,10 @@ function renderInboxMessagesHtml(phoneRaw) {
         </div>
         <p class="ctor-inbox-text">${escapeHtml(msg.text || "")}</p>
       </article>`).join("")
-    : `<div class="empty-inline">${targetDigits ? "Входящих ответов от этого номера пока нет." : "Введите номер телефона или нажмите «Проверить ответ»."}</div>`;
+    : `<div class="empty-inline">${hasFullPhone ? "Входящих ответов от этого номера пока нет." : "Введите номер телефона или нажмите «Проверить ответ»."}</div>`;
   return `<div class="ctor-inbox-block" id="ctor-inbox-block">
     <div class="ctor-inbox-header">
-      <span>Входящие ответы ${targetDigits ? `(${filtered.length})` : `(все: ${filtered.length})`}</span>
+      <span>Входящие ответы ${hasFullPhone ? `(${filtered.length})` : `(все: ${filtered.length})`}</span>
     </div>
     <div class="ctor-inbox-list">${itemsHtml}</div>
   </div>`;
@@ -697,9 +719,20 @@ function renderGatewayHistoryHtml() {
   </details>`;
 }
 
+function updateRecentPhonesSelect(currentValue = "") {
+  const select = $("#ctor-phone-history-select");
+  if (!select) return;
+  const recentPhones = state.gateway?.recentPhones || [];
+  const currentDigits = normalizePhoneDigits(currentValue);
+  select.disabled = !recentPhones.length;
+  select.innerHTML = `<option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>${recentPhones.map((p) =>
+    `<option value="${escapeHtml(p)}" ${currentDigits && normalizePhoneDigits(p) === currentDigits ? "selected" : ""}>${escapeHtml(p)}</option>`,
+  ).join("")}`;
+}
+
 function updateGatewayUi() {
   if (state.view !== "constructor") return;
-  const phoneVal = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
+  const phoneVal = ($("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
   const statusHost = $("#ctor-gateway-status-host");
   const inboxHost = $("#ctor-inbox-host");
   const historyHost = $("#ctor-history-host");
@@ -713,6 +746,7 @@ function updateGatewayUi() {
     checkBtn.disabled = state.gatewayChecking;
     checkBtn.textContent = state.gatewayChecking ? "Проверка…" : "Проверить ответ";
   }
+  updateRecentPhonesSelect(phoneVal);
   if (statusHost) statusHost.innerHTML = renderGatewayStatusHtml();
   if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(phoneVal);
   if (historyHost) historyHost.innerHTML = renderGatewayHistoryHtml();
@@ -727,17 +761,35 @@ function stopInboxPolling(reasonText = "", tone = "neutral") {
   updateGatewayUi();
 }
 
+function deduplicateInboxMessages(messages) {
+  const seenIds = new Set();
+  const seenKeys = new Set();
+  const unique = [];
+  for (const msg of messages) {
+    const msgId = String(msg.messageId || msg.id || "").trim();
+    const compositeKey = `${normalizePhoneDigits(msg.from)}|${String(msg.receivedAt || "").trim()}|${String(msg.text || "").trim()}`;
+    if (msgId && seenIds.has(msgId)) continue;
+    if (seenKeys.has(compositeKey)) continue;
+    if (msgId) seenIds.add(msgId);
+    seenKeys.add(compositeKey);
+    unique.push(msg);
+  }
+  return unique;
+}
+
 function normalizeInboxPayload(payload) {
   const rawList = Array.isArray(payload)
     ? payload
     : (Array.isArray(payload?.messages) ? payload.messages : []);
-  return rawList.map((item, idx) => ({
-    id: String(item?.id ?? `${item?.from || ""}_${item?.receivedAt || idx}`),
+  const mapped = rawList.map((item, idx) => ({
+    id: String(item?.messageId || item?.id || `${item?.from || ""}_${item?.receivedAt || idx}`),
+    messageId: item?.messageId ? String(item.messageId) : "",
     from: String(item?.from || ""),
     text: String(item?.text || ""),
     receivedAt: item?.receivedAt || "",
     simNumber: item?.simNumber ?? "",
   }));
+  return deduplicateInboxMessages(mapped);
 }
 
 async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
@@ -747,13 +799,15 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
   }
   const gw = state.gateway;
   const baseUrl = gw.proxyUrl.replace(/\/+$/, "");
+  const normalizedPhone = normalizePhoneForSend(phoneRaw);
+  const phoneQuery = normalizedPhone ? encodeURIComponent(normalizedPhone) : "";
   state.gatewayChecking = true;
   if (!silent) {
     state.gatewayStatus = { text: "Проверяем входящие сообщения…", tone: "neutral" };
   }
   updateGatewayUi();
   try {
-    const response = await fetch(`${baseUrl}/inbox?phone=&limit=20`, {
+    const response = await fetch(`${baseUrl}/inbox?phone=${phoneQuery}&limit=20`, {
       method: "GET",
       headers: {
         "Content-Type": "application/json",
@@ -860,7 +914,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
   const normalizedPhone = normalizePhoneForSend(phoneRaw);
   if (!normalizedPhone) {
     toast("Укажите корректный номер телефона (10–15 цифр, например +79001234567).", true);
-    $("#ctor-gateway-phone")?.focus();
+    $("#ctor-sim-input")?.focus();
     return;
   }
   if (!isGatewayConfigured()) {
@@ -903,7 +957,6 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
 
     safeStorageSet("tracker-hub-sim", normalizedPhone);
     if ($("#ctor-sim-input")) $("#ctor-sim-input").value = normalizedPhone;
-    if ($("#ctor-gateway-phone")) $("#ctor-gateway-phone").value = normalizedPhone;
     addRecentPhone(normalizedPhone);
     appendGatewayHistory({
       id: `out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -943,7 +996,8 @@ function renderConstructor(panel, models, activeModel, commands) {
   const passValue = state.ctorPassOverride !== null
     ? state.ctorPassOverride
     : resolvePasswordValue(preset.variables?.pass, activeModel);
-  const simValue = safeStorageGet("tracker-hub-sim") || "";
+  const rawSim = safeStorageGet("tracker-hub-sim");
+  const simValue = rawSim ? normalizePhoneInput(rawSim) : "+7";
 
   const extraKeys = activeCommand
     ? tokensIn(activeCommand.template).filter((key) => !CORE_VARS.has(key))
@@ -1030,16 +1084,10 @@ function renderConstructor(panel, models, activeModel, commands) {
       <h2 class="ctor-step-title">4. Готовая SMS</h2>
       <output class="ctor-result" id="ctor-result-text">${escapeHtml(assembled || "Выберите или добавьте команду")}</output>
       <div class="ctor-gateway-row">
-        <label class="ctor-field">Номер получателя
-          <input id="ctor-gateway-phone" type="tel" inputmode="tel" list="ctor-phone-datalist" value="${escapeHtml(simValue)}" placeholder="+7 900 000-00-00">
-          <datalist id="ctor-phone-datalist">
-            ${recentPhones.map((p) => `<option value="${escapeHtml(p)}"></option>`).join("")}
-          </datalist>
-        </label>
         <label class="ctor-field">Недавние номера
           <select id="ctor-phone-history-select" ${recentPhones.length ? "" : "disabled"}>
             <option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>
-            ${recentPhones.map((p) => `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
+            ${recentPhones.map((p) => `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) && normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
           </select>
         </label>
         <label class="ctor-field">Слот SIM
@@ -1112,27 +1160,33 @@ function renderConstructor(panel, models, activeModel, commands) {
   passInput.addEventListener("input", syncPassword);
   passInput.addEventListener("change", syncPassword);
 
-  const syncPhoneInputs = (value, sourceId) => {
-    safeStorageSet("tracker-hub-sim", value);
-    if (sourceId !== "ctor-sim-input" && $("#ctor-sim-input")) $("#ctor-sim-input").value = value;
-    if (sourceId !== "ctor-gateway-phone" && $("#ctor-gateway-phone")) $("#ctor-gateway-phone").value = value;
+  const applyPhoneValue = (rawValue, { fallbackPlus7 = false } = {}) => {
+    let normalized = normalizePhoneInput(rawValue);
+    if (!normalized && fallbackPlus7) normalized = "+7";
+    const simInput = $("#ctor-sim-input");
+    if (simInput && simInput.value !== normalized) simInput.value = normalized;
+    safeStorageSet("tracker-hub-sim", normalized);
     persistDatabase();
     updateConstructorOutput(activeModel, activeCommand);
+    updateRecentPhonesSelect(normalized);
     const inboxHost = $("#ctor-inbox-host");
-    if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(value);
+    if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(normalized);
   };
 
-  $("#ctor-sim-input").addEventListener("input", (event) => {
-    syncPhoneInputs(event.target.value, "ctor-sim-input");
+  const simInput = $("#ctor-sim-input");
+  simInput.addEventListener("input", (event) => {
+    applyPhoneValue(event.target.value);
   });
-
-  $("#ctor-gateway-phone").addEventListener("input", (event) => {
-    syncPhoneInputs(event.target.value, "ctor-gateway-phone");
+  simInput.addEventListener("change", (event) => {
+    applyPhoneValue(event.target.value, { fallbackPlus7: true });
+  });
+  simInput.addEventListener("blur", (event) => {
+    if (!event.target.value.trim()) applyPhoneValue("+7");
   });
 
   $("#ctor-phone-history-select").addEventListener("change", (event) => {
     if (!event.target.value) return;
-    syncPhoneInputs(event.target.value, "ctor-phone-history-select");
+    applyPhoneValue(event.target.value, { fallbackPlus7: true });
   });
 
   $("#ctor-gateway-sim").addEventListener("change", (event) => {
@@ -1162,7 +1216,7 @@ function renderConstructor(panel, models, activeModel, commands) {
 
   $("#ctor-send-gateway-btn").addEventListener("click", async () => {
     if (!activeCommand || state.gatewaySending) return;
-    const phone = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || "").trim();
+    const phone = ($("#ctor-sim-input")?.value || "").trim();
     const messageText = $("#ctor-result-text")?.textContent || "";
     const simSlot = Number($("#ctor-gateway-sim")?.value || state.gateway?.simNumber || 2);
     await sendSmsViaGateway(phone, messageText, simSlot);
@@ -1170,7 +1224,7 @@ function renderConstructor(panel, models, activeModel, commands) {
 
   $("#ctor-check-inbox-btn").addEventListener("click", async () => {
     if (state.gatewayChecking) return;
-    const phone = ($("#ctor-gateway-phone")?.value || $("#ctor-sim-input")?.value || "").trim();
+    const phone = ($("#ctor-sim-input")?.value || "").trim();
     await fetchInboxMessages({ phoneRaw: phone, silent: false });
   });
 

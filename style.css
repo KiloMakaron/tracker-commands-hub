@@ -753,7 +753,7 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 }
 .ctor-gateway-row {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(130px, .7fr) 110px;
+  grid-template-columns: minmax(180px, 1fr) 140px;
   gap: 10px;
   align-items: end;
 }

@@ -9,7 +9,7 @@
       "default_password": "",
       "notes": "",
       "wialon_port": "21888",
-      "galaktika_port": "5600",
+      "galaktika_port": "5610",
       "trackring_port": "9111",
       "in_constructor": true
     },
@@ -21,7 +21,7 @@
       "default_password": "",
       "notes": "",
       "wialon_port": "20612",
-      "galaktika_port": "5600",
+      "galaktika_port": "5610",
       "trackring_port": "9111",
       "in_constructor": true
     },
@@ -141,7 +141,7 @@
       "default_password": "1234",
       "notes": "Родной ЛК: vega-mx.com (пароль активации в ЛК: 12345, PIN для SMS-команд: 1234).",
       "wialon_port": "20332",
-      "galaktika_port": "5600",
+      "galaktika_port": "5610",
       "trackring_port": "9111",
       "in_constructor": false
     },
