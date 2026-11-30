@@ -26,6 +26,7 @@ const state = {
   gatewayChecking: false,
   historySyncing: false,
   historyFilter: "all",
+  historyGatewayFilter: "all",
   gatewayStatus: { text: "", tone: "neutral" },
   inboxMessages: [],
   inboxPollTimer: null,
@@ -127,6 +128,7 @@ function createDefaultGatewayProfile(index = 1, overrides = {}) {
   return {
     id: String(overrides.id || `phone-${index}`),
     name: typeof overrides.name === "string" && overrides.name.trim() ? overrides.name.trim() : `Телефон ${index}`,
+    simPhone: typeof overrides.simPhone === "string" ? overrides.simPhone.trim() : "",
     proxyUrl: typeof overrides.proxyUrl === "string" && overrides.proxyUrl.trim()
       ? overrides.proxyUrl.trim().replace(/\/+$/, "")
       : DEFAULT_SMS_PROXY_URL,
@@ -170,7 +172,7 @@ function loadGatewaySettings() {
       activeProfileId,
       profiles,
       recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 200) : [],
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 500) : [],
     };
   } catch {
     return fallback;
@@ -189,18 +191,26 @@ function saveGatewaySettings() {
   const activeProfileId = profiles.some((p) => p.id === state.gateway.activeProfileId)
     ? state.gateway.activeProfileId
     : (profiles[0]?.id || "phone-1");
-  const sanitizedHistory = (state.gateway.history || []).slice(0, 200).map((item) => ({
-    id: String(item.id || ""),
-    messageId: String(item.messageId || ""),
-    direction: item.direction === "in" ? "in" : "out",
-    phone: String(item.phone || ""),
-    text: String(item.text || ""),
-    timestamp: String(item.timestamp || ""),
-    simNumber: Number(item.simNumber) === 1 ? 1 : 2,
-    status: String(item.status || ""),
-    gatewayName: String(item.gatewayName || ""),
-    gatewayProfileId: String(item.gatewayProfileId || ""),
-  }));
+  const toMs = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : t;
+  };
+  const sanitizedHistory = [...(state.gateway.history || [])]
+    .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp))
+    .slice(0, 500)
+    .map((item) => ({
+      id: String(item.id || ""),
+      messageId: String(item.messageId || ""),
+      direction: item.direction === "in" ? "in" : "out",
+      phone: String(item.phone || ""),
+      text: String(item.text || ""),
+      timestamp: String(item.timestamp || ""),
+      simNumber: Number(item.simNumber) === 1 ? 1 : 2,
+      status: String(item.status || ""),
+      gatewayName: String(item.gatewayName || ""),
+      gatewayProfileId: String(item.gatewayProfileId || ""),
+      gatewaySimPhone: String(item.gatewaySimPhone || ""),
+    }));
   const saved = safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify({
     activeProfileId,
     profiles,
@@ -300,15 +310,29 @@ function addRecentPhone(normalizedPhone) {
 
 function appendGatewayHistory(entry, { persist = true } = {}) {
   const current = state.gateway.history || [];
-  const entryDigits = normalizePhoneDigits(entry.phone);
+  const toSec = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : Math.floor(t / 1000);
+  };
+  const entryLast10 = normalizePhoneLast10(entry.phone);
+  const entrySec = toSec(entry.timestamp);
+  const entryText = String(entry.text || "").trim();
+  const entryId = String(entry.messageId || entry.id || "").trim();
+
   const existing = current.find((item) => {
     if (item.direction !== entry.direction) return false;
-    if (entry.id && item.id === entry.id) return true;
-    if (entry.messageId && item.messageId && item.messageId === entry.messageId) return true;
-    return normalizePhoneDigits(item.phone) === entryDigits
-      && String(item.timestamp || "").trim() === String(entry.timestamp || "").trim()
-      && String(item.text || "").trim() === String(entry.text || "").trim();
+    const itemId = String(item.messageId || item.id || "").trim();
+    if (entryId && itemId && entryId === itemId) {
+      if (item.gatewayProfileId && entry.gatewayProfileId && item.gatewayProfileId !== entry.gatewayProfileId) {
+        return false;
+      }
+      return true;
+    }
+    return normalizePhoneLast10(item.phone) === entryLast10
+      && toSec(item.timestamp) === entrySec
+      && String(item.text || "").trim() === entryText;
   });
+
   if (existing) {
     let updated = false;
     if (!existing.gatewayName && entry.gatewayName) {
@@ -319,10 +343,25 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
       existing.gatewayProfileId = entry.gatewayProfileId;
       updated = true;
     }
+    if (!existing.gatewaySimPhone && entry.gatewaySimPhone) {
+      existing.gatewaySimPhone = entry.gatewaySimPhone;
+      updated = true;
+    }
+    if (!existing.messageId && entry.messageId) {
+      existing.messageId = entry.messageId;
+      updated = true;
+    }
     if (updated && persist) saveGatewaySettings();
     return false;
   }
-  state.gateway.history = [entry, ...current].slice(0, 200);
+
+  const toMs = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : t;
+  };
+  state.gateway.history = [entry, ...current]
+    .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp))
+    .slice(0, 500);
   if (persist) saveGatewaySettings();
   return true;
 }
@@ -1138,7 +1177,15 @@ function renderHistoryView(panel, query = "") {
   }).length;
   const deliveredNoReplyCount = allGroups.filter((g) => getGroupLatestOutState(g) === "delivered_no_reply").length;
 
-  const groups = allGroups.filter((g) => {
+  const profiles = state.gateway?.profiles || [];
+  const groupMatchesGateway = (group, gwId) => {
+    if (!gwId || gwId === "all") return true;
+    return group.items.some((item) => item.gatewayProfileId === gwId || (
+      !item.gatewayProfileId && profiles.find((p) => p.id === gwId)?.name === item.gatewayName
+    ));
+  };
+
+  const groupsByStatus = allGroups.filter((g) => {
     if (state.historyFilter === "no_reply") {
       const st = getGroupLatestOutState(g);
       return st === "no_reply" || st === "delivered_no_reply";
@@ -1149,7 +1196,20 @@ function renderHistoryView(panel, query = "") {
     return true;
   });
 
+  const groups = groupsByStatus.filter((g) => groupMatchesGateway(g, state.historyGatewayFilter));
+
   const autoOpenSingle = groups.length === 1;
+
+  const gatewayFiltersHtml = profiles.length >= 2
+    ? `<div class="history-gateway-filters" role="group" aria-label="Фильтр по телефону-шлюзу">
+      <button type="button" class="button button-secondary history-gw-filter-btn ${state.historyGatewayFilter === "all" ? "active" : ""}" data-action="history-gw-filter" data-gw-id="all">Все телефоны (${groupsByStatus.length})</button>
+      ${profiles.map((p, idx) => {
+        const cnt = groupsByStatus.filter((g) => groupMatchesGateway(g, p.id)).length;
+        const colorIdx = idx % 4;
+        return `<button type="button" class="button button-secondary history-gw-filter-btn gw-color-${colorIdx} ${state.historyGatewayFilter === p.id ? "active" : ""}" data-action="history-gw-filter" data-gw-id="${escapeHtml(p.id)}">📱 ${escapeHtml(p.name)} (${cnt})</button>`;
+      }).join("")}
+    </div>`
+    : "";
 
   panel.innerHTML = `<div class="section-heading">
       <div>
@@ -1165,7 +1225,7 @@ function renderHistoryView(panel, query = "") {
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "all" ? "active" : ""}" data-action="history-filter" data-filter="all">Все (${allGroups.length})</button>
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "no_reply" ? "active" : ""}" data-action="history-filter" data-filter="no_reply">Нет ответа (${noReplyCount})</button>
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "delivered_no_reply" ? "active" : ""}" data-action="history-filter" data-filter="delivered_no_reply">Доставлено без ответа (${deliveredNoReplyCount})</button>
-    </div>` : ""}
+    </div>${gatewayFiltersHtml}` : ""}
     ${groups.length ? `<div class="history-list">${groups.map((group) => {
       const gwMap = new Map();
       group.items.forEach((item) => {
@@ -1299,6 +1359,8 @@ function normalizeInboxPayload(payload) {
     text: String(item?.text || ""),
     receivedAt: item?.receivedAt || "",
     simNumber: item?.simNumber ?? "",
+    to: String(item?.to || item?.recipient || item?.sim || item?.phone_to || ""),
+    login: String(item?.login || item?.username || ""),
     gatewayId: String(item?.gatewayId || item?.deviceId || ""),
     gatewayName: String(item?.gatewayName || item?.deviceName || ""),
   }));
@@ -1490,6 +1552,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       status: sentMeta?.state ? String(sentMeta.state) : `Отправлено (HTTP ${response.status})`,
       gatewayName: profile.name,
       gatewayProfileId: profile.id,
+      gatewaySimPhone: profile.simPhone || "",
     });
     state.gatewaySending = false;
     toast(`SMS отправлено (${profile.name}, SIM ${chosenSim}) на ${normalizedPhone}.`);
@@ -1521,46 +1584,59 @@ async function syncHistoryFromGateways() {
   let lastError = null;
 
   try {
-    const profilesByUrl = new Map();
-    profiles.forEach((profile) => {
-      const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
-      if (!profilesByUrl.has(baseUrl)) profilesByUrl.set(baseUrl, []);
-      profilesByUrl.get(baseUrl).push(profile);
-    });
-
     const fetchedInboxAll = [];
-    for (const [baseUrl, urlProfiles] of profilesByUrl.entries()) {
-      for (const profile of urlProfiles) {
-        try {
-          const response = await fetch(`${baseUrl}/inbox?phone=&limit=100`, {
-            method: "GET",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: encodeBasicAuth(profile.username, profile.password),
-            },
-          });
-          if (response.status === 404) break;
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const data = await response.json();
-          const messages = normalizeInboxPayload(data).map((msg) => ({
-            ...msg,
-            _sourceProfileId: urlProfiles.length === 1 ? profile.id : "",
-            _sourceProfileName: urlProfiles.length === 1 ? profile.name : "",
-          }));
-          fetchedInboxAll.push(...messages);
-          hadInboxSuccess = true;
-          break;
-        } catch (err) {
-          lastError = err;
-        }
+    const distinctUsernames = new Set(profiles.map((p) => p.username).filter(Boolean));
+    const hasDistinctLogins = distinctUsernames.size >= 2;
+
+    for (const profile of profiles) {
+      const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
+      try {
+        const loginParam = profile.username ? `&login=${encodeURIComponent(profile.username)}` : "";
+        const response = await fetch(`${baseUrl}/inbox?phone=&limit=100${loginParam}`, {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: encodeBasicAuth(profile.username, profile.password),
+          },
+        });
+        if (response.status === 404) continue;
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        const messages = normalizeInboxPayload(data).map((msg) => ({
+          ...msg,
+          _polledProfile: profile,
+        }));
+        fetchedInboxAll.push(...messages);
+        hadInboxSuccess = true;
+      } catch (err) {
+        lastError = err;
       }
     }
 
     fetchedInboxAll.forEach((msg) => {
+      const toLast10 = normalizePhoneLast10(msg.to);
+      const bySimPhone = toLast10
+        ? profiles.find((p) => p.simPhone && normalizePhoneLast10(p.simPhone) === toLast10)
+        : null;
+      const byServerIdentity = profiles.find((p) => (
+        (msg.login && p.username === msg.login)
+        || (msg.gatewayId && p.id === msg.gatewayId)
+        || (msg.gatewayName && p.name === msg.gatewayName)
+      )) || null;
       const msgLast10 = normalizePhoneLast10(msg.from);
       const matchingOut = (state.gateway?.history || []).find(
         (h) => h.direction === "out" && normalizePhoneLast10(h.phone) === msgLast10 && (h.gatewayProfileId || h.gatewayName),
       );
+      const matchedProfile = bySimPhone
+        || byServerIdentity
+        || (matchingOut ? profiles.find((p) => p.id === matchingOut.gatewayProfileId || p.name === matchingOut.gatewayName) : null)
+        || (hasDistinctLogins ? msg._polledProfile : null)
+        || (profiles.length === 1 ? msg._polledProfile : null);
+
+      const resolvedProfileId = matchedProfile?.id || msg.gatewayId || matchingOut?.gatewayProfileId || "";
+      const resolvedGatewayName = matchedProfile?.name || msg.gatewayName || matchingOut?.gatewayName || "";
+      const resolvedSimPhone = matchedProfile?.simPhone || matchingOut?.gatewaySimPhone || "";
+
       const inserted = appendGatewayHistory({
         id: msg.id,
         messageId: msg.messageId || "",
@@ -1570,8 +1646,9 @@ async function syncHistoryFromGateways() {
         timestamp: msg.receivedAt || new Date().toISOString(),
         simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
         status: "Получено",
-        gatewayName: msg.gatewayName || matchingOut?.gatewayName || msg._sourceProfileName || "",
-        gatewayProfileId: msg.gatewayId || matchingOut?.gatewayProfileId || msg._sourceProfileId || "",
+        gatewayName: resolvedGatewayName,
+        gatewayProfileId: resolvedProfileId,
+        gatewaySimPhone: resolvedSimPhone,
       }, { persist: false });
       if (inserted) addedCount += 1;
     });
@@ -3087,6 +3164,10 @@ document.addEventListener("click", async (event) => {
       state.historyFilter = button.dataset.filter || "all";
       render();
     }
+    if (action === "history-gw-filter") {
+      state.historyGatewayFilter = button.dataset.gwId || "all";
+      render();
+    }
     if (action === "history-to-constructor") {
       event.preventDefault();
       event.stopPropagation();
@@ -3142,6 +3223,7 @@ function fillGatewayFormProfile(profileId) {
   if (deleteBtn) deleteBtn.disabled = profiles.length <= 1;
 
   form.elements.profileName.value = profile.name || "";
+  if (form.elements.simPhone) form.elements.simPhone.value = profile.simPhone || "";
   form.elements.proxyUrl.value = profile.proxyUrl || DEFAULT_SMS_PROXY_URL;
   form.elements.username.value = profile.username || "";
   form.elements.password.value = profile.password || "";
@@ -3248,6 +3330,8 @@ if (smsGatewayForm) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(smsGatewayForm));
     const profileName = String(data.profileName || "").trim() || "Телефон";
+    const rawSimPhone = String(data.simPhone || "").trim();
+    const simPhone = rawSimPhone ? (normalizePhoneForSend(rawSimPhone) || rawSimPhone) : "";
     const proxyUrl = String(data.proxyUrl || "").trim().replace(/\/+$/, "");
     const username = String(data.username || "").trim();
     const password = String(data.password || "");
@@ -3260,6 +3344,7 @@ if (smsGatewayForm) {
     const updatedProfile = createDefaultGatewayProfile(1, {
       id: editingGatewayProfileId || gw.activeProfileId,
       name: profileName,
+      simPhone,
       proxyUrl,
       username,
       password,
