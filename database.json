@@ -1879,17 +1879,17 @@
       "in_constructor": false
     },
     {
-      "id": 706,
       "device_id": 414,
-      "title": "Блокировка",
+      "title": "Заблокировать",
       "template": "@{pass}:setout1=1",
       "transport": "SMS",
       "tags": "выход, управление",
       "description": "",
+      "in_constructor": true,
       "source_doc": "builtin",
-      "status": "active",
+      "id": 706,
       "created_at": "2026-11-27 05:46:23",
-      "in_constructor": true
+      "status": "active"
     },
     {
       "id": 707,
@@ -2191,17 +2191,17 @@
       "in_constructor": false
     },
     {
-      "id": 730,
       "device_id": 442,
-      "title": "Управление выходами DOUT",
-      "template": "  setdigout 10",
+      "title": "Заблокировать",
+      "template": "  setdigout 1",
       "transport": "SMS",
       "tags": "выходы, dout",
       "description": "",
+      "in_constructor": true,
       "source_doc": "builtin",
-      "status": "active",
+      "id": 730,
       "created_at": "2026-11-27 05:46:23",
-      "in_constructor": true
+      "status": "active"
     },
     {
       "id": 731,
@@ -2386,30 +2386,30 @@
       "in_constructor": true
     },
     {
-      "id": 745,
       "device_id": 418,
-      "title": "Блокировка",
+      "title": "Заблокировать",
       "template": "OUT 0,0",
       "transport": "SMS",
-      "tags": "",
+      "tags": "блок, разблок",
       "description": "",
+      "in_constructor": true,
       "source_doc": "",
-      "status": "active",
+      "id": 745,
       "created_at": "2026-11-27 06:17:37",
-      "in_constructor": true
+      "status": "active"
     },
     {
-      "id": 746,
       "device_id": 415,
-      "title": "Блокировка",
+      "title": "Заблокировать",
       "template": "OUTPUT0 1",
       "transport": "SMS",
       "tags": "",
       "description": "",
+      "in_constructor": true,
       "source_doc": "",
-      "status": "active",
+      "id": 746,
       "created_at": "2026-11-27 06:20:32",
-      "in_constructor": true
+      "status": "active"
     },
     {
       "id": 747,
@@ -6440,6 +6440,54 @@
       "status": "active",
       "created_at": "2026-11-27 05:23:35",
       "in_constructor": true
+    },
+    {
+      "device_id": 415,
+      "title": "Разблокировать",
+      "template": "OUTPUT0 0",
+      "transport": "SMS",
+      "tags": "блок, разблок",
+      "description": "",
+      "in_constructor": true,
+      "id": 1056,
+      "created_at": "2026-11-30T10:02:49.293Z",
+      "status": "active"
+    },
+    {
+      "device_id": 418,
+      "title": "Разблокировать",
+      "template": "OUT 0,1",
+      "transport": "SMS",
+      "tags": "блок, разблок",
+      "description": "",
+      "in_constructor": true,
+      "id": 1057,
+      "created_at": "2026-11-30T10:05:02.196Z",
+      "status": "active"
+    },
+    {
+      "device_id": 414,
+      "title": "Разблокировать",
+      "template": "@{pass}:setout1=0",
+      "transport": "SMS",
+      "tags": "",
+      "description": "",
+      "in_constructor": true,
+      "id": 1058,
+      "created_at": "2026-11-30T10:11:38.511Z",
+      "status": "active"
+    },
+    {
+      "device_id": 414,
+      "title": "Разблокировать",
+      "template": "setdigout 0",
+      "transport": "SMS",
+      "tags": "",
+      "description": "",
+      "in_constructor": true,
+      "id": 1059,
+      "created_at": "2026-11-30T10:12:18.105Z",
+      "status": "active"
     }
   ],
   "presets": [
