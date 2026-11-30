@@ -29,6 +29,7 @@
           <polyline points="21 3 21 9 15 9" />
         </svg>
       </button>
+      <button type="button" id="open-guide-btn" class="icon-button topbar-guide" title="Инструкция пользователя" aria-label="Инструкция">?</button>
     </div>
   </header>
 
@@ -179,6 +180,217 @@
         </div>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="guide-dialog" class="modal guide-modal" aria-labelledby="guide-dialog-title">
+    <div class="guide-shell">
+      <div class="guide-header">
+        <div>
+          <h2 id="guide-dialog-title">Инструкция по работе с Tracker Commands Hub</h2>
+          <p class="guide-subtitle">Справочник для инженеров и монтажников · работает офлайн</p>
+        </div>
+        <button type="button" class="button button-secondary close-dialog">← Вернуться в приложение</button>
+      </div>
+
+      <div class="guide-body" id="guide-body">
+        <nav class="guide-toc" aria-label="Оглавление инструкции">
+          <strong>Содержание</strong>
+          <div class="guide-toc-links">
+            <a href="#guide-sec-1">1. Быстрый старт: Конструктор SMS</a>
+            <a href="#guide-sec-2">2. Управление командами и переменные</a>
+            <a href="#guide-sec-3">3. Управление устройствами</a>
+            <a href="#guide-sec-4">4. Серверы и SMS-шлюзы</a>
+            <a href="#guide-sec-5">5. Журнал и проверка ответов (История)</a>
+            <a href="#guide-sec-6">6. Обновление базы и установка PWA</a>
+          </div>
+        </nav>
+
+        <section class="guide-section" id="guide-sec-1">
+          <h3><span class="ctor-step-badge">1</span> Быстрый старт: сборка и отправка SMS (вкладка «Конструктор»)</h3>
+          <p>На главном экране выберите карточку нужного бренда (например, <b>Teltonika</b>, <b>Vega</b> или <b>GlonassSoft</b>). Откроется пошаговый конструктор из 4 блоков:</p>
+          <ol class="guide-list">
+            <li><b>Шаг 1 «Устройство»:</b> выберите бренд и конкретную модель трекера. При выборе модели автоматически подтягиваются её заводские/каталожные порты (Wialon, Галактика, TrackRing) и пароль.</li>
+            <li><b>Шаг 2 «Сервер и пароль»:</b> выберите сервер (<b>Wialon</b>, <b>Галактика</b>, <b>TrackRing</b> и др.) — адрес и порт подставятся сами.
+              <br><span class="guide-note">Приоритет пароля:</span> 1) ручной ввод в поле пароля → 2) пароль устройства под выбранный сервер → 3) пароль по умолчанию сервера → 4) заводской пароль. Для <b>Teltonika</b> по умолчанию подставляется <code>0 0</code> для Wialon и два пробела (<code>"  "</code>) для Галактики.</li>
+            <li><b>Шаг 3 «Команды»:</b> выберите команду из списка или нажмите <b>«+ Своя команда»</b>, чтобы ввести произвольный текст с переменными (например, <code>setparam 2004:{ip}</code>) и при необходимости сохранить его в общий список нажатием <b>«Сохранить в список»</b>.</li>
+            <li><b>Шаг 4 «Готовая SMS и отправка»:</b> укажите SIM-номер трекера (префикс <code>+7</code> уже подставлен, работает автоформатирование из <code>8...</code> и <code>9...</code>) или выберите из <b>«Недавних номеров»</b>, затем выберите телефон-шлюз и слот <code>SIM 1</code> / <code>SIM 2</code>.</li>
+          </ol>
+
+          <div class="guide-actions-explain">
+            <div><b>«Отправить SMS»</b> — отправляет команду напрямую из браузера через шлюз SMSGate, не покидая приложение, и сразу запускает ожидание ответа.</div>
+            <div><b>«Копировать»</b> — копирует готовый текст команды в буфер обмена.</div>
+            <div><b>«Проверить ответ»</b> — вручную запрашивает входящие SMS от трекера по текущему номеру.</div>
+            <div><b>«SMS ↗»</b> — открывает стандартное приложение «Сообщения» на вашем телефоне с подставленным номером и текстом.</div>
+          </div>
+
+          <div class="guide-examples">
+            <strong>Примеры готовых команд для популярных трекеров:</strong>
+            <ul>
+              <li><b>Teltonika (Wialon):</b> <code>0 0 setparam 2004:hw.wialon-online.ru;2005:21328;2006:0</code></li>
+              <li><b>Vega (Wialon):</b> <code>@0000:server1:hw.wialon-online.ru:21888&amp;wcombine&amp;0&amp;0</code></li>
+              <li><b>Navtelecom (Wialon):</b> <code>*!SERVER=hw.wialon-online.ru,20100</code></li>
+            </ul>
+          </div>
+
+          <div class="guide-mockup" aria-label="Макет конструктора">
+            <div class="guide-mockup-title">Схема интерфейса: 4 шага конструктора</div>
+            <div class="guide-mock-steps">
+              <div class="guide-mock-card"><span class="guide-mini-badge">1</span> <b>Устройство:</b> Teltonika · FMB120</div>
+              <div class="guide-mock-card"><span class="guide-mini-badge">2</span> <b>Сервер и пароль:</b> Wialon · Порт <code>21446</code> · Пароль <code>0 0</code></div>
+              <div class="guide-mock-card">
+                <span class="guide-mini-badge">3</span> <b>Команды:</b>
+                <span class="guide-highlight">Настройка сервера ▾</span>
+                <span class="guide-highlight">+ Своя команда</span>
+                <span class="guide-callout">Нажмите сюда, чтобы ввести свой текст</span>
+              </div>
+              <div class="guide-mock-card guide-mock-card-final">
+                <span class="guide-mini-badge">4</span> <b>Готовая SMS:</b>
+                <code class="guide-mock-output">0 0 setparam 2004:hw.wialon-online.ru;2005:21446</code>
+                <div class="guide-mock-btns">
+                  <span class="guide-mock-btn-primary guide-highlight">Отправить SMS</span>
+                  <span class="guide-mock-btn">Копировать</span>
+                  <span class="guide-mock-btn">Проверить ответ</span>
+                  <span class="guide-mock-btn">SMS ↗</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="guide-section" id="guide-sec-2">
+          <h3><span class="ctor-step-badge">2</span> Управление командами (вкладка «Команды»)</h3>
+          <ul class="guide-list">
+            <li><b>Поиск и фильтр брендов:</b> используйте верхнюю строку поиска (или <code>Ctrl + K</code>) и фильтр по бренду. Вверху списка брендов отображается группа <b>«В конструкторе»</b>, ниже — <b>«Остальные в базе»</b>.</li>
+            <li><b>Добавление и правка:</b> нажмите <b>«＋ Добавить команду»</b> для создания новой, <b>«✎ Изменить»</b> для редактирования шаблона или <b>«🗑 Удалить»</b> для удаления.</li>
+            <li><b>Сортировка порядка команд:</b> переставляйте команды кнопками <b><code>↑</code> / <code>↓</code></b> (удобно на телефоне) или перетаскивайте мышью за ручку <b><code>⋮⋮</code></b>. Этот же порядок сразу применяется в выпадающем списке шага 3 конструктора.</li>
+            <li><b>Отображение в конструкторе:</b> снимите или поставьте галочку <b>«В конструкторе»</b> прямо в строке команды, чтобы убрать редкие команды из конструктора.</li>
+          </ul>
+
+          <div class="guide-mockup" aria-label="Макет строки команды">
+            <div class="guide-mockup-title">Схема интерфейса: управление порядком и видимостью команды</div>
+            <div class="guide-mock-row">
+              <div>
+                <small>Teltonika · FMB920 / FMB120</small>
+                <div><b>Настройка сервера</b></div>
+                <code>  setparam 2004:{ip};2005:{port}</code>
+              </div>
+              <div class="guide-mock-controls">
+                <span class="guide-highlight">⋮⋮ ↑ ↓</span>
+                <span class="guide-highlight">☑ В конструкторе</span>
+                <span>✎ Изменить</span>
+                <span>🗑 Удалить</span>
+              </div>
+            </div>
+            <div class="guide-callout">Перетащите за ⋮⋮ или нажмите ↑ / ↓, чтобы изменить порядок в конструкторе</div>
+          </div>
+
+          <div class="guide-table-wrap">
+            <table class="guide-table">
+              <thead>
+                <tr><th>Переменная</th><th>Что подставляется</th><th>Пример значения</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>{ip}</code></td><td>Адрес выбранного сервера</td><td><code>hw.wialon-online.ru</code></td></tr>
+                <tr><td><code>{port}</code></td><td>Порт устройства под сервер</td><td><code>21446</code></td></tr>
+                <tr><td><code>{pass}</code></td><td>Пароль доступа устройства</td><td><code>0 0</code> или <code>0000</code></td></tr>
+                <tr><td><code>{pin}</code></td><td>PIN-код (для маяков и SMS)</td><td><code>1234</code></td></tr>
+                <tr><td><code>{apn}</code></td><td>Точка доступа оператора</td><td><code>internet.mts.ru</code></td></tr>
+                <tr><td><code>{apn_user}</code></td><td>Логин APN</td><td><code>mts</code></td></tr>
+                <tr><td><code>{apn_pass}</code></td><td>Пароль APN</td><td><code>mts</code></td></tr>
+                <tr><td><code>{phone}</code></td><td>Телефон владельца / оповещения</td><td><code>+79001234567</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="guide-section" id="guide-sec-3">
+          <h3><span class="ctor-step-badge">3</span> Управление устройствами (вкладка «Устройства»)</h3>
+          <ul class="guide-list">
+            <li><b>Добавление модели:</b> нажмите <b>«＋ Новое устройство»</b> — при выборе бренда и модели из справочника порты для Wialon, Галактики и TrackRing подберутся автоматически.</li>
+            <li><b>Редактирование и переименование:</b> нажмите <b>«Изменить»</b>. Кнопка <b>«✎»</b> рядом с моделью позволяет переименовать её, а 3 поля паролей задают индивидуальный пароль для <b>Wialon</b>, <b>Галактики</b> и <b>TrackRing</b>.</li>
+            <li><b>Удаление модели:</b> кнопка <b>«Удалить»</b> (в списке или в окне редактирования) убирает модель и скрывает её из справочника, чтобы она не возвращалась в конструктор.</li>
+            <li><b>Галочка «В конструкторе»:</b> включайте или скрывайте целые бренды или отдельные модели на главном экране конструктора.</li>
+          </ul>
+
+          <div class="guide-mockup" aria-label="Макет карточки устройства">
+            <div class="guide-mockup-title">Схема интерфейса: настройка портов и паролей устройства</div>
+            <div class="guide-mock-row">
+              <div>
+                <div><b>Teltonika · FMB920 / FMB120 / FMB130</b></div>
+                <small>Порты: Wialon 21328 · Галактика 5200 · TrackRing 9114</small><br>
+                <small>Пароли: Wialon <code>0 0</code> · Галактика <code>"  "</code></small>
+              </div>
+              <div class="guide-mock-controls">
+                <span class="guide-highlight">☑ В конструкторе</span>
+                <span class="guide-highlight">Изменить</span>
+                <span>Удалить</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="guide-section" id="guide-sec-4">
+          <h3><span class="ctor-step-badge">4</span> Настройка серверов и SMS-шлюзов (вкладка «Серверы» и шапка)</h3>
+          <ul class="guide-list">
+            <li><b>Серверы и профили (вкладка «Серверы»):</b> добавляйте новые серверы кнопкой <b>«＋ Новый сервер»</b> или меняйте существующие — задавайте адрес <code>{ip}</code>, APN и <b>«Пароль / PIN по умолчанию»</b> для сервера.</li>
+            <li><b>Телефоны-шлюзы (кнопка 💬 в шапке):</b> нажмите на иконку чата в правой части зелёной шапки. Зелёная точка означает, что активный шлюз настроен, жёлтая — нужно ввести данные.</li>
+            <li>В настройках можно добавить несколько телефонов (например, <b>Телефон 1</b> и <b>Телефон 2</b>) через кнопку <b>«＋»</b>, указать URL прокси, логин, пароль и слот SIM по умолчанию. Все доступы хранятся только локально в вашем браузере и не попадают в код.</li>
+          </ul>
+
+          <div class="guide-mockup" aria-label="Макет шапки">
+            <div class="guide-mockup-title">Схема интерфейса: кнопки в зелёной шапке</div>
+            <div class="guide-mock-topbar">
+              <span><b>⌁ Tracker Commands Hub</b></span>
+              <div class="guide-mock-controls">
+                <span class="guide-mock-icon highlight-amber">💬<i class="guide-mock-dot"></i></span>
+                <span class="guide-mock-icon highlight-amber">↻</span>
+                <span class="guide-mock-icon guide-highlight">?</span>
+              </div>
+            </div>
+            <div class="guide-callout">💬 Настройки SMS-шлюза · ↻ Обновить базу из сети · ? Инструкция пользователя</div>
+          </div>
+        </section>
+
+        <section class="guide-section" id="guide-sec-5">
+          <h3><span class="ctor-step-badge">5</span> Журнал сообщений и проверка ответов (вкладка «История»)</h3>
+          <p>Все отправленные команды и полученные ответы от трекеров группируются по номерам телефонов. Для быстрого поиска введите часть номера (в любом формате: <code>+7</code>, <code>8</code> или последние 4 цифры) или слово из текста в верхнюю строку поиска — если найден 1 номер, его диалог раскроется сам.</p>
+          <ul class="guide-list">
+            <li><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> (зелёная карточка) — команда успешно передана на отправку.</li>
+            <li><span class="history-dir-badge history-dir-badge--in">← Входящее</span> (синяя карточка) — ответ, полученный от трекера.</li>
+            <li><span class="guide-err-badge">Ошибка</span> (красная карточка) — сбой доставки SMS на стороне шлюза.</li>
+            <li><b>«↻ Обновить журнал»</b> — выгружает все входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений.</li>
+            <li><b>«В конструктор»</b> — сразу подставляет этот номер в конструктор; <b>«Очистить журнал»</b> — удаляет историю только в локальном кэше вашего браузера.</li>
+          </ul>
+
+          <div class="guide-mockup" aria-label="Макет истории">
+            <div class="guide-mockup-title">Схема интерфейса: диалог в «Истории»</div>
+            <div class="guide-mock-history">
+              <div class="ctor-history-item history-msg--out">
+                <div class="ctor-history-meta"><span><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> SIM 2 · Телефон 1</span></div>
+                <p class="ctor-history-text">0 0 setparam 2004:hw.wialon-online.ru;2005:21446</p>
+              </div>
+              <div class="ctor-history-item history-msg--in">
+                <div class="ctor-history-meta"><span><span class="history-dir-badge history-dir-badge--in">← Входящее</span> SIM 2</span></div>
+                <p class="ctor-history-text">New value 2004:hw.wialon-online.ru;2005:21446</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="guide-section" id="guide-sec-6">
+          <h3><span class="ctor-step-badge">6</span> Обновление базы для сотрудников и установка на телефон (PWA)</h3>
+          <ul class="guide-list">
+            <li><b>Получить свежую базу команд:</b> при наличии интернета нажмите кнопку <b>«↻»</b> (Обновить базу из сети) в правой части верхней шапки. Приложение загрузит актуальные <code>database.json</code> и <code>server_ports_catalog.json</code>, не затрагивая ваши настройки SMS-шлюзов.</li>
+            <li><b>Распространение правок на всех сотрудников:</b> изменения, которые вы делаете во вкладках, сохраняются локально в вашем браузере. Чтобы они появились у всех коллег, обновляется файл <code>database.json</code> в репозитории проекта.</li>
+            <li><b>Установка как приложение (PWA):</b>
+              <br>• <b>Android (Chrome):</b> меню <code>⋮</code> → «Добавить на гл. экран» / «Установить приложение».
+              <br>• <b>iPhone / iPad (Safari):</b> кнопка «Поделиться» (квадрат со стрелкой вверх) → «На экран „Домой“».
+              <br>• <b>ПК (Chrome / Edge):</b> иконка установки <code>⊕</code> в правой части адресной строки.
+              <br>После установки справочник и конструктор работают полностью без интернета.</li>
+          </ul>
+        </section>
+      </div>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

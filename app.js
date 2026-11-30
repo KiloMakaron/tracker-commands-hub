@@ -3087,6 +3087,27 @@ if (refreshDbButton) {
   });
 }
 
+const openGuideBtn = $("#open-guide-btn");
+if (openGuideBtn) {
+  openGuideBtn.addEventListener("click", () => {
+    const dialog = $("#guide-dialog");
+    const body = $("#guide-body");
+    if (!dialog) return;
+    dialog.showModal();
+    if (body) body.scrollTop = 0;
+  });
+}
+
+$$(".guide-toc-links a").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    const targetId = link.getAttribute("href")?.slice(1);
+    const targetEl = targetId ? document.getElementById(targetId) : null;
+    if (!targetEl) return;
+    event.preventDefault();
+    targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+});
+
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
