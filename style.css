@@ -1003,9 +1003,17 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   min-width: 0;
 }
 .history-summary-phone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   font-size: 16px;
   font-weight: 700;
   color: var(--ink);
+}
+.history-summary-phone .gw-badge,
+.history-summary-phone .reply-badge {
+  margin-left: 0;
 }
 .history-summary-meta {
   font-size: 12px;

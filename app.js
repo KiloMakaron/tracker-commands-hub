@@ -301,7 +301,7 @@ function addRecentPhone(normalizedPhone) {
 function appendGatewayHistory(entry, { persist = true } = {}) {
   const current = state.gateway.history || [];
   const entryDigits = normalizePhoneDigits(entry.phone);
-  const exists = current.some((item) => {
+  const existing = current.find((item) => {
     if (item.direction !== entry.direction) return false;
     if (entry.id && item.id === entry.id) return true;
     if (entry.messageId && item.messageId && item.messageId === entry.messageId) return true;
@@ -309,7 +309,19 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
       && String(item.timestamp || "").trim() === String(entry.timestamp || "").trim()
       && String(item.text || "").trim() === String(entry.text || "").trim();
   });
-  if (exists) return false;
+  if (existing) {
+    let updated = false;
+    if (!existing.gatewayName && entry.gatewayName) {
+      existing.gatewayName = entry.gatewayName;
+      updated = true;
+    }
+    if (!existing.gatewayProfileId && entry.gatewayProfileId) {
+      existing.gatewayProfileId = entry.gatewayProfileId;
+      updated = true;
+    }
+    if (updated && persist) saveGatewaySettings();
+    return false;
+  }
   state.gateway.history = [entry, ...current].slice(0, 200);
   if (persist) saveGatewaySettings();
   return true;
@@ -1154,11 +1166,29 @@ function renderHistoryView(panel, query = "") {
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "no_reply" ? "active" : ""}" data-action="history-filter" data-filter="no_reply">Нет ответа (${noReplyCount})</button>
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "delivered_no_reply" ? "active" : ""}" data-action="history-filter" data-filter="delivered_no_reply">Доставлено без ответа (${deliveredNoReplyCount})</button>
     </div>` : ""}
-    ${groups.length ? `<div class="history-list">${groups.map((group) => `
-      <details class="history-card" ${autoOpenSingle ? "open" : ""}>
+    ${groups.length ? `<div class="history-list">${groups.map((group) => {
+      const gwMap = new Map();
+      group.items.forEach((item) => {
+        const gwInfo = getGatewayVisualInfo(item);
+        if (gwInfo && !gwMap.has(gwInfo.name)) gwMap.set(gwInfo.name, gwInfo);
+      });
+      const groupGateways = [...gwMap.values()];
+      const cardGwClass = groupGateways.length ? ` history-msg-gw-${groupGateways[0].colorIdx}` : "";
+      const groupGwBadgesHtml = groupGateways
+        .map((gw) => `<span class="gw-badge gw-color-${gw.colorIdx}">📱 ${escapeHtml(gw.name)}</span>`)
+        .join("");
+
+      const latestOut = group.items.find((item) => item.direction === "out");
+      const latestOutInfo = latestOut ? annotations.get(latestOut) : null;
+      const groupReplyBadgeHtml = latestOutInfo && ["no_reply", "delivered_no_reply", "error"].includes(latestOutInfo.replyState)
+        ? `<span class="reply-badge ${latestOutInfo.badgeClass}">${escapeHtml(latestOutInfo.replyBadge)}</span>`
+        : "";
+
+      return `
+      <details class="history-card${cardGwClass}" ${autoOpenSingle ? "open" : ""}>
         <summary class="history-summary">
           <div class="history-summary-info">
-            <span class="history-summary-phone">${escapeHtml(group.phone)}</span>
+            <span class="history-summary-phone"><span>${escapeHtml(group.phone)}</span>${groupGwBadgesHtml}${groupReplyBadgeHtml}</span>
             <span class="history-summary-meta">Сообщений: ${group.items.length} · Последнее: ${escapeHtml(formatGatewayTime(group.lastTimestamp))}</span>
           </div>
           <div class="history-summary-actions">
@@ -1192,7 +1222,8 @@ function renderHistoryView(panel, query = "") {
             </article>`;
           }).join("")}
         </div>
-      </details>`).join("")}</div>` : `<div class="empty-inline">${query || state.historyFilter !== "all" ? "По текущему фильтру записи в истории не найдены." : "Отправьте SMS или проверьте входящие в конструкторе — история появится здесь."}</div>`}`;
+      </details>`;
+    }).join("")}</div>` : `<div class="empty-inline">${query || state.historyFilter !== "all" ? "По текущему фильтру записи в истории не найдены." : "Отправьте SMS или проверьте входящие в конструкторе — история появится здесь."}</div>`}`;
 }
 
 function updateRecentPhonesSelect(currentValue = "") {
@@ -1268,6 +1299,8 @@ function normalizeInboxPayload(payload) {
     text: String(item?.text || ""),
     receivedAt: item?.receivedAt || "",
     simNumber: item?.simNumber ?? "",
+    gatewayId: String(item?.gatewayId || item?.deviceId || ""),
+    gatewayName: String(item?.gatewayName || item?.deviceName || ""),
   }));
   return deduplicateInboxMessages(mapped);
 }
@@ -1509,7 +1542,11 @@ async function syncHistoryFromGateways() {
           if (response.status === 404) break;
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const data = await response.json();
-          const messages = normalizeInboxPayload(data);
+          const messages = normalizeInboxPayload(data).map((msg) => ({
+            ...msg,
+            _sourceProfileId: urlProfiles.length === 1 ? profile.id : "",
+            _sourceProfileName: urlProfiles.length === 1 ? profile.name : "",
+          }));
           fetchedInboxAll.push(...messages);
           hadInboxSuccess = true;
           break;
@@ -1533,8 +1570,8 @@ async function syncHistoryFromGateways() {
         timestamp: msg.receivedAt || new Date().toISOString(),
         simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
         status: "Получено",
-        gatewayName: matchingOut?.gatewayName || "",
-        gatewayProfileId: matchingOut?.gatewayProfileId || "",
+        gatewayName: msg.gatewayName || matchingOut?.gatewayName || msg._sourceProfileName || "",
+        gatewayProfileId: msg.gatewayId || matchingOut?.gatewayProfileId || msg._sourceProfileId || "",
       }, { persist: false });
       if (inserted) addedCount += 1;
     });
