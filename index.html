@@ -151,18 +151,17 @@
         <button type="button" id="delete-gateway-profile" class="button button-secondary gateway-profile-btn danger-text" title="Удалить профиль">Удалить</button>
       </div>
       <label>Название телефона
-        <input name="profileName" required maxlength="60" placeholder="Например, Телефон 1">
+        <input id="gateway-profile-name-input" name="profileName" required maxlength="60" placeholder="Например, Рабочий">
       </label>
-      <div class="gateway-sim-phones-block">
-        <span class="gateway-field-label">Номера SIM / eSIM этого телефона</span>
-        <div id="gateway-sim-phones-list" class="gateway-sim-phones-list"></div>
-        <button type="button" id="add-gateway-sim-phone-btn" class="text-button add-sim-phone-btn">+ Добавить SIM / eSIM</button>
+      <div class="gateway-webhook-box">
+        <div class="gateway-webhook-head">
+          <span>URL вебхука для SMSGate (событие <code>sms:received</code>)</span>
+          <button type="button" id="copy-gateway-webhook-btn" class="text-button">Копировать URL</button>
+        </div>
+        <code id="gateway-webhook-url" class="gateway-webhook-url">https://204-44-125-5.sslip.io/sms-webhook?token=U-mE0gltEl6qbqZruabxxCDVM4aLASIq&amp;phone=</code>
       </div>
-      <label>URL прокси
-        <input name="proxyUrl" type="url" required placeholder="https://204-44-125-5.sslip.io/sms-proxy" autocomplete="url">
-      </label>
       <label>Логин
-        <input name="username" required maxlength="120" placeholder="Логин SMS Gate" autocomplete="username">
+        <input id="gateway-login-input" name="username" required maxlength="120" placeholder="Логин SMS Gate" autocomplete="username">
       </label>
       <label>Пароль
         <div class="password-field">
@@ -170,12 +169,20 @@
           <button type="button" id="toggle-gateway-password" class="button button-secondary password-toggle" aria-label="Показать пароль">Показать</button>
         </div>
       </label>
-      <label>Слот SIM по умолчанию
-        <select name="simNumber">
-          <option value="1">SIM 1</option>
-          <option value="2" selected>SIM 2</option>
-        </select>
-      </label>
+      <details class="gateway-advanced-details">
+        <summary>Дополнительные настройки</summary>
+        <div class="gateway-advanced-body">
+          <label>URL прокси
+            <input name="proxyUrl" type="url" required placeholder="https://204-44-125-5.sslip.io/sms-proxy" autocomplete="url">
+          </label>
+          <label>Слот SIM по умолчанию
+            <select name="simNumber">
+              <option value="1">SIM 1</option>
+              <option value="2" selected>SIM 2</option>
+            </select>
+          </label>
+        </div>
+      </details>
       <p class="form-hint">Данные хранятся только в localStorage вашего браузера и не попадают в код или базу команд.</p>
       <div class="modal-actions modal-actions-split">
         <button type="button" id="clear-gateway-creds" class="button button-secondary danger-text">Очистить доступы</button>
@@ -339,7 +346,8 @@
           <ul class="guide-list">
             <li><b>Серверы и профили (вкладка «Серверы»):</b> добавляйте новые серверы кнопкой <b>«＋ Новый сервер»</b> или меняйте существующие — задавайте адрес <code>{ip}</code>, APN и <b>«Пароль / PIN по умолчанию»</b> для сервера.</li>
             <li><b>Телефоны-шлюзы (кнопка 💬 в шапке):</b> нажмите на иконку чата в правой части зелёной шапки. Зелёная точка означает, что активный шлюз настроен, жёлтая — нужно ввести данные.</li>
-            <li>В настройках можно добавить несколько профилей телефонов (например, <b>Рабочий</b> и <b>Личный</b>) через кнопку <b>«＋»</b>, указать URL прокси, логин, пароль, слот SIM по умолчанию и неограниченный список номеров SIM / eSIM этого телефона через кнопку <b>«+ Добавить SIM / eSIM»</b>. Все доступы хранятся только локально в вашем браузере и не попадают в код.</li>
+            <li>В настройках профиля достаточно указать 3 поля: <b>Название телефона</b> (например, <b>Рабочий</b> или <b>Личный</b>), <b>Логин</b> и <b>Пароль</b> из SMSGate (при необходимости URL прокси и слот SIM по умолчанию можно изменить в спойлере <b>«Дополнительные настройки»</b>).</li>
+            <li>Прямо под названием телефона формируется готовый <b>URL вебхука</b> с параметром <code>&amp;phone=...</code> — нажмите <b>«Копировать URL»</b> и вставьте его в приложение SMSGate для события <code>sms:received</code>. Все доступы хранятся только локально в вашем браузере.</li>
           </ul>
 
           <div class="guide-mockup" aria-label="Макет шапки">
@@ -367,8 +375,8 @@
             </li>
             <li><span class="history-dir-badge history-dir-badge--in">← Входящее</span> (синяя карточка) — ответ, полученный от трекера.</li>
             <li><span class="guide-err-badge">Ошибка</span> (красная карточка) — сбой доставки SMS на стороне шлюза.</li>
-            <li><b>Фильтры вверху вкладки:</b> переключайтесь между <b>«Все»</b>, <b>«Нет ответа (N)»</b> и <b>«Доставлено без ответа (N)»</b>, чтобы быстро находить молчащие трекеры.</li>
-            <li><b>Цветовые метки и фильтр по телефонам:</b> при настройке 2 и более профилей телефонов и добавлении их номеров SIM / eSIM сообщения в «Истории» автоматически маркируются по телефонам (например, <span class="gw-badge gw-color-0">📱 Рабочий</span>, <span class="gw-badge gw-color-1">📱 Личный</span>) с цветной полосой справа, а вверху журнала появляются быстрые кнопки-фильтры по каждому телефону.</li>
+            <li><b>Фильтры вверху вкладки:</b> переключайтесь между <b>«Все (N)»</b> и <b>«Нет ответа (N)»</b> (объединяет доставленные без ответа и ожидающие ответа), а также фильтруйте по телефонам (<b>«Все телефоны»</b>, <b>«Рабочий»</b>, <b>«Личный»</b>).</li>
+            <li><b>Метки телефонов и операторов:</b> входящие сообщения с вебхуков автоматически привязываются к профилю по параметру <code>phone</code> (<span class="gw-badge gw-color-0">📱 Рабочий</span>, <span class="gw-badge gw-color-1">📱 Личный</span>), а рядом с номером трекера автоматически выводится цветной бейдж оператора РФ (<span class="gw-badge op-megafon">МегаФон</span>, <span class="gw-badge op-beeline">Билайн</span>, <span class="gw-badge op-yota">Yota</span>, <span class="gw-badge op-mts">МТС</span>).</li>
             <li><b>«↻ Обновить журнал»</b> — выгружает все входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений.</li>
             <li><b>«В конструктор»</b> — сразу подставляет этот номер в конструктор; <b>«Очистить журнал»</b> — удаляет историю только в локальном кэше вашего браузера.</li>
           </ul>
