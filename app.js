@@ -24,6 +24,7 @@ const state = {
   gateway: null,
   gatewaySending: false,
   gatewayChecking: false,
+  historySyncing: false,
   gatewayStatus: { text: "", tone: "neutral" },
   inboxMessages: [],
   inboxPollTimer: null,
@@ -168,7 +169,7 @@ function loadGatewaySettings() {
       activeProfileId,
       profiles,
       recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 25) : [],
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 200) : [],
     };
   } catch {
     return fallback;
@@ -187,8 +188,9 @@ function saveGatewaySettings() {
   const activeProfileId = profiles.some((p) => p.id === state.gateway.activeProfileId)
     ? state.gateway.activeProfileId
     : (profiles[0]?.id || "phone-1");
-  const sanitizedHistory = (state.gateway.history || []).slice(0, 25).map((item) => ({
+  const sanitizedHistory = (state.gateway.history || []).slice(0, 200).map((item) => ({
     id: String(item.id || ""),
+    messageId: String(item.messageId || ""),
     direction: item.direction === "in" ? "in" : "out",
     phone: String(item.phone || ""),
     text: String(item.text || ""),
@@ -196,6 +198,7 @@ function saveGatewaySettings() {
     simNumber: Number(item.simNumber) === 1 ? 1 : 2,
     status: String(item.status || ""),
     gatewayName: String(item.gatewayName || ""),
+    gatewayProfileId: String(item.gatewayProfileId || ""),
   }));
   const saved = safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify({
     activeProfileId,
@@ -294,20 +297,20 @@ function addRecentPhone(normalizedPhone) {
   saveGatewaySettings();
 }
 
-function appendGatewayHistory(entry) {
+function appendGatewayHistory(entry, { persist = true } = {}) {
   const current = state.gateway.history || [];
   const entryDigits = normalizePhoneDigits(entry.phone);
   const exists = current.some((item) => {
     if (item.direction !== entry.direction) return false;
     if (entry.id && item.id === entry.id) return true;
-    return entry.direction === "in"
-      && normalizePhoneDigits(item.phone) === entryDigits
+    if (entry.messageId && item.messageId && item.messageId === entry.messageId) return true;
+    return normalizePhoneDigits(item.phone) === entryDigits
       && String(item.timestamp || "").trim() === String(entry.timestamp || "").trim()
       && String(item.text || "").trim() === String(entry.text || "").trim();
   });
   if (exists) return false;
-  state.gateway.history = [entry, ...current].slice(0, 25);
-  saveGatewaySettings();
+  state.gateway.history = [entry, ...current].slice(0, 200);
+  if (persist) saveGatewaySettings();
   return true;
 }
 
@@ -982,7 +985,10 @@ function renderHistoryView(panel, query = "") {
         <h2>История отправок и ответов</h2>
         <p>${allHistory.length ? `Номеров: ${groups.length} · Записей в журнале: ${allHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
       </div>
-      <button type="button" class="button button-secondary danger-text" data-action="clear-history" ${allHistory.length ? "" : "disabled"}>Очистить журнал</button>
+      <div class="history-header-actions">
+        <button type="button" id="history-refresh-btn" class="button button-secondary" data-action="refresh-history" ${state.historySyncing ? "disabled" : ""}>${state.historySyncing ? "Обновляю…" : "↻ Обновить журнал"}</button>
+        <button type="button" class="button button-secondary danger-text" data-action="clear-history" ${allHistory.length ? "" : "disabled"}>Очистить журнал</button>
+      </div>
     </div>
     ${groups.length ? `<div class="history-list">${groups.map((group) => `
       <details class="history-card" ${autoOpenSingle ? "open" : ""}>
@@ -1254,18 +1260,25 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       throw new Error(`Ошибка отправки SMS: ${detail}`);
     }
 
+    let sentMeta = null;
+    try {
+      sentMeta = await response.json();
+    } catch { /* ignore */ }
+
     safeStorageSet("tracker-hub-sim", normalizedPhone);
     if ($("#ctor-sim-input")) $("#ctor-sim-input").value = normalizedPhone;
     addRecentPhone(normalizedPhone);
     appendGatewayHistory({
-      id: `out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: sentMeta?.id ? `out_${sentMeta.id}` : `out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      messageId: sentMeta?.id ? String(sentMeta.id) : "",
       direction: "out",
       phone: normalizedPhone,
       text: trimmedText,
       timestamp: new Date().toISOString(),
       simNumber: chosenSim,
-      status: `Отправлено (HTTP ${response.status})`,
+      status: sentMeta?.state ? String(sentMeta.state) : `Отправлено (HTTP ${response.status})`,
       gatewayName: profile.name,
+      gatewayProfileId: profile.id,
     });
     state.gatewaySending = false;
     toast(`SMS отправлено (${profile.name}, SIM ${chosenSim}) на ${normalizedPhone}.`);
@@ -1275,6 +1288,160 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
     state.gatewayStatus = { text: error.message || "Не удалось отправить SMS.", tone: "error" };
     updateGatewayUi();
     showError(error);
+  }
+}
+
+async function syncHistoryFromGateways() {
+  if (state.historySyncing) return;
+  const profiles = (state.gateway?.profiles || []).filter(isGatewayConfigured);
+  if (!profiles.length) {
+    openGatewayDialog("Настройте хотя бы один профиль SMS-шлюза для синхронизации журнала.");
+    return;
+  }
+
+  state.historySyncing = true;
+  if (state.view === "history") {
+    renderHistoryView($("#view-panel"), $("#search")?.value.trim() || "");
+  }
+
+  let addedCount = 0;
+  let updatedStatuses = 0;
+  let hadInboxSuccess = false;
+  let lastError = null;
+
+  try {
+    const profilesByUrl = new Map();
+    profiles.forEach((profile) => {
+      const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
+      if (!profilesByUrl.has(baseUrl)) profilesByUrl.set(baseUrl, []);
+      profilesByUrl.get(baseUrl).push(profile);
+    });
+
+    const fetchedInboxAll = [];
+    for (const [baseUrl, urlProfiles] of profilesByUrl.entries()) {
+      for (const profile of urlProfiles) {
+        try {
+          const response = await fetch(`${baseUrl}/inbox?phone=&limit=100`, {
+            method: "GET",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: encodeBasicAuth(profile.username, profile.password),
+            },
+          });
+          if (response.status === 404) break;
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          const messages = normalizeInboxPayload(data);
+          fetchedInboxAll.push(...messages);
+          hadInboxSuccess = true;
+          break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+    }
+
+    fetchedInboxAll.forEach((msg) => {
+      const inserted = appendGatewayHistory({
+        id: msg.id,
+        messageId: msg.messageId || "",
+        direction: "in",
+        phone: msg.from,
+        text: msg.text,
+        timestamp: msg.receivedAt || new Date().toISOString(),
+        simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
+        status: "Получено",
+      }, { persist: false });
+      if (inserted) addedCount += 1;
+    });
+
+    if (fetchedInboxAll.length) {
+      state.inboxMessages = deduplicateInboxMessages([...fetchedInboxAll, ...(state.inboxMessages || [])]);
+    }
+
+    for (const profile of profiles) {
+      const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
+      try {
+        const listResp = await fetch(`${baseUrl}/3rdparty/v1/message`, {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: encodeBasicAuth(profile.username, profile.password),
+          },
+        });
+        if (listResp.ok) {
+          const listData = await listResp.json();
+          const rawOut = Array.isArray(listData)
+            ? listData
+            : (Array.isArray(listData?.messages) ? listData.messages : []);
+          rawOut.forEach((msg) => {
+            const phones = Array.isArray(msg?.phoneNumbers) ? msg.phoneNumbers : [msg?.phoneNumber || msg?.to || ""];
+            phones.filter(Boolean).forEach((phone) => {
+              const inserted = appendGatewayHistory({
+                id: msg?.id ? `out_${msg.id}` : `out_${phone}_${msg?.createdAt || ""}`,
+                messageId: msg?.id ? String(msg.id) : "",
+                direction: "out",
+                phone: String(phone),
+                text: String(msg?.message || msg?.text || ""),
+                timestamp: msg?.createdAt || msg?.sentAt || new Date().toISOString(),
+                simNumber: Number(msg?.simNumber) === 1 ? 1 : 2,
+                status: String(msg?.state || msg?.status || "Отправлено"),
+                gatewayName: profile.name,
+                gatewayProfileId: profile.id,
+              }, { persist: false });
+              if (inserted) addedCount += 1;
+            });
+          });
+        }
+      } catch { /* API списка сообщений может отсутствовать — пропускаем без ошибки */ }
+    }
+
+    const activeProfile = getActiveGatewayProfile();
+    const outgoingWithId = (state.gateway?.history || []).filter(
+      (item) => item.direction === "out" && item.messageId && !/delivered|failed|ошиб/i.test(String(item.status || "")),
+    );
+    for (const item of outgoingWithId) {
+      const prof = profiles.find((p) => p.id === item.gatewayProfileId) || activeProfile;
+      if (!isGatewayConfigured(prof)) continue;
+      const baseUrl = prof.proxyUrl.replace(/\/+$/, "");
+      try {
+        const stResp = await fetch(`${baseUrl}/3rdparty/v1/message/${encodeURIComponent(item.messageId)}`, {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: encodeBasicAuth(prof.username, prof.password),
+          },
+        });
+        if (stResp.ok) {
+          const stData = await stResp.json();
+          const nextState = stData?.recipients?.[0]?.state || stData?.state || "";
+          if (nextState && String(nextState) !== String(item.status)) {
+            item.status = String(nextState) === "Failed" ? "Ошибка доставки (Failed)" : String(nextState);
+            updatedStatuses += 1;
+          }
+        }
+      } catch { /* ignore individual status errors */ }
+    }
+
+    saveGatewaySettings();
+
+    if (!hadInboxSuccess && lastError) {
+      throw lastError;
+    }
+    if (addedCount > 0) {
+      toast(`Журнал обновлён: добавлено ${addedCount} сообщений.`);
+    } else if (updatedStatuses > 0) {
+      toast(`Журнал обновлён: статусов обновлено ${updatedStatuses}.`);
+    } else {
+      toast("Новых сообщений нет.");
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    state.historySyncing = false;
+    if (state.view === "history") {
+      renderHistoryView($("#view-panel"), $("#search")?.value.trim() || "");
+    }
   }
 }
 
@@ -2580,6 +2747,9 @@ document.addEventListener("click", async (event) => {
         toast("Журнал очищен.");
         render();
       }
+    }
+    if (action === "refresh-history") {
+      await syncHistoryFromGateways();
     }
     if (action === "history-to-constructor") {
       event.preventDefault();

@@ -935,6 +935,12 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   display: grid;
   gap: 10px;
 }
+.history-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .history-card {
   border: 1px solid var(--line);
   border-radius: 6px;
