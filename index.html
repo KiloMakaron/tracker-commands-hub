@@ -107,7 +107,11 @@
         <label>Порт TrackRing<input name="trackring_port" maxlength="32" placeholder="9111"></label>
       </div>
       <p class="form-hint" id="device-port-hint"></p>
-      <label>Пароль по умолчанию <small>(запасной, если не задан пароль бренда)</small><input name="default_password" maxlength="120"></label>
+      <div class="form-row form-row-3">
+        <label>Пароль Wialon<input id="device-wialon-pass" name="wialon_pass" maxlength="120" placeholder="0000"></label>
+        <label>Пароль Галактика<input id="device-galaktika-pass" name="galaktika_pass" maxlength="120" placeholder="0000"></label>
+        <label>Пароль TrackRing<input id="device-trackring-pass" name="trackring_pass" maxlength="120" placeholder="0000"></label>
+      </div>
       <label>Заметки<textarea name="notes" rows="2"></textarea></label>
       <label class="checkbox-field">
         <input id="device-in-constructor" name="in_constructor" type="checkbox" checked>

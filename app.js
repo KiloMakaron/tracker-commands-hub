@@ -37,7 +37,6 @@ const STORAGE_KEY = "tracker_hub_static_db_v1";
 const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
 const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v2";
 const LEGACY_DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
-const BRAND_PASSWORDS_STORAGE_KEY = "tracker_hub_brand_passwords_v1";
 const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
 let storageWarningShown = false;
@@ -117,41 +116,6 @@ function unmarkModelDeleted(brand, model) {
   if (set.delete(modelDeletedKey(brand, model))) {
     saveDeletedModels(set);
   }
-}
-
-function loadBrandPasswords() {
-  const raw = safeStorageGet(BRAND_PASSWORDS_STORAGE_KEY);
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveBrandPasswords(map) {
-  safeStorageSet(BRAND_PASSWORDS_STORAGE_KEY, JSON.stringify(map || {}));
-}
-
-function getBrandPassword(brand) {
-  const key = normalizeName(brand);
-  if (!key) return "";
-  const map = loadBrandPasswords();
-  return typeof map[key] === "string" ? map[key] : "";
-}
-
-function setBrandPassword(brand, password) {
-  const key = normalizeName(brand);
-  if (!key) return;
-  const map = loadBrandPasswords();
-  const trimmed = String(password || "").trim();
-  if (trimmed) {
-    map[key] = trimmed;
-  } else {
-    delete map[key];
-  }
-  saveBrandPasswords(map);
 }
 
 function createDefaultGatewayProfile(index = 1, overrides = {}) {
@@ -516,12 +480,17 @@ function addOrUpdateCommand(command, id = null) {
 
 function addOrUpdateDevice(device, id = null) {
   const deviceId = id ? Number(id) : nextId(state.devices);
+  const existing = id ? state.devices.find((entry) => entry.id === deviceId) : null;
   const normalized = {
     ...device,
     id: deviceId,
+    default_password: device.default_password ?? existing?.default_password ?? "",
     wialon_port: device.wialon_port || "",
     galaktika_port: device.galaktika_port || "",
     trackring_port: device.trackring_port || "",
+    wialon_pass: String(device.wialon_pass || "").trim(),
+    galaktika_pass: String(device.galaktika_pass || "").trim(),
+    trackring_pass: String(device.trackring_pass || "").trim(),
   };
   const index = state.devices.findIndex((entry) => entry.id === deviceId);
   if (index >= 0) state.devices[index] = normalized;
@@ -672,9 +641,17 @@ function resolvePortForDevice(preset, device) {
   return preset?.variables?.port ?? "";
 }
 
-function resolvePasswordValue(presetValue, device, brand = device?.brand || state.selectedBrand) {
-  const brandPass = getBrandPassword(brand);
-  if (brandPass !== "") return brandPass;
+function resolveDeviceServerPassword(device, preset) {
+  const presetName = (preset?.name || "").toLowerCase();
+  if (presetName.includes("trackring") && device?.trackring_pass) return device.trackring_pass;
+  if ((presetName.includes("галактик") || presetName.includes("galaktika")) && device?.galaktika_pass) return device.galaktika_pass;
+  if (presetName.includes("wialon") && device?.wialon_pass) return device.wialon_pass;
+  return "";
+}
+
+function resolvePasswordValue(presetValue, device, preset = null) {
+  const deviceServerPass = resolveDeviceServerPassword(device, preset);
+  if (deviceServerPass !== "") return deviceServerPass;
   const serverPass = presetValue !== undefined && presetValue !== null ? String(presetValue).trim() : "";
   return serverPass !== "" ? serverPass : (device?.default_password || "");
 }
@@ -760,6 +737,9 @@ function getModelsForBrand(brand, constructorOnly = true) {
         wialon_port: catMatch?.wialon_port || d.wialon_port || "",
         galaktika_port: catMatch?.galaktika_port || d.galaktika_port || "",
         trackring_port: catMatch?.trackring_port || d.trackring_port || "",
+        wialon_pass: d.wialon_pass || "",
+        galaktika_pass: d.galaktika_pass || "",
+        trackring_pass: d.trackring_pass || "",
       });
     });
   });
@@ -783,6 +763,9 @@ function getModelsForBrand(brand, constructorOnly = true) {
       wialon_port: catModel.wialon_port || baseDevice.wialon_port || "",
       galaktika_port: catModel.galaktika_port || baseDevice.galaktika_port || "",
       trackring_port: catModel.trackring_port || baseDevice.trackring_port || "",
+      wialon_pass: baseDevice.wialon_pass || "",
+      galaktika_pass: baseDevice.galaktika_pass || "",
+      trackring_pass: baseDevice.trackring_pass || "",
     });
   });
 
@@ -822,10 +805,10 @@ function currentCtorValues(preset, modelObj) {
   const presetPin = preset.variables?.pin || preset.variables?.pass || "";
   const passVal = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(presetPass, modelObj, state.selectedBrand);
+    : resolvePasswordValue(presetPass, modelObj, preset);
   const pinVal = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(presetPin, modelObj, state.selectedBrand);
+    : resolvePasswordValue(presetPin, modelObj, preset);
   return {
     ...preset.variables,
     port: portVal,
@@ -1257,7 +1240,7 @@ function renderConstructor(panel, models, activeModel, commands) {
     : resolvePortForDevice(preset, activeModel);
   const passValue = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(preset.variables?.pass || preset.variables?.pin || "", activeModel, state.selectedBrand);
+    : resolvePasswordValue(preset.variables?.pass || preset.variables?.pin || "", activeModel, preset);
   const rawSim = safeStorageGet("tracker-hub-sim");
   const simValue = rawSim ? normalizePhoneInput(rawSim) : "+7";
 
@@ -1736,16 +1719,10 @@ function renderDevicesList(devices) {
           <h3>${escapeHtml(brand)}</h3>
           <span class="device-kind">${allBrandDevices.length} мод.</span>
         </div>
-        <div class="brand-group-controls">
-          <label class="brand-pass-field">
-            <span>Пароль:</span>
-            <input type="text" class="brand-pass-input" data-action="brand-password" data-brand="${escapeHtml(brand)}" value="${escapeHtml(getBrandPassword(brand))}" placeholder="Пароль бренда" maxlength="120">
-          </label>
-          <label class="constructor-toggle" title="Показывать этот бренд в конструкторе">
-            <input type="checkbox" data-action="toggle-brand-constructor" data-brand="${escapeHtml(brand)}" ${brandInCtor ? "checked" : ""}>
-            <span>Показывать в конструкторе</span>
-          </label>
-        </div>
+        <label class="constructor-toggle" title="Показывать этот бренд в конструкторе">
+          <input type="checkbox" data-action="toggle-brand-constructor" data-brand="${escapeHtml(brand)}" ${brandInCtor ? "checked" : ""}>
+          <span>Показывать в конструкторе</span>
+        </label>
       </div>
       <div class="data-list">${brandDevices.map((device) => `<article class="data-row">
         <div>
@@ -1799,18 +1776,6 @@ function bindDevicesToggleHandlers(panel) {
       persistDatabase();
       toast(checkbox.checked ? `Бренд «${brand}» добавлен в конструктор.` : `Бренд «${brand}» скрыт из конструктора.`);
       renderDevicesListInPlace(panel);
-    });
-  });
-
-  $$('[data-action="brand-password"]', panel).forEach((input) => {
-    input.addEventListener("change", () => {
-      const brand = input.dataset.brand;
-      setBrandPassword(brand, input.value);
-      input.value = getBrandPassword(brand);
-      if (state.selectedBrand === brand) {
-        state.ctorPassOverride = null;
-      }
-      toast(input.value ? `Пароль для бренда «${brand}» сохранён.` : `Пароль для бренда «${brand}» сброшен.`);
     });
   });
 }
@@ -2019,7 +1984,9 @@ function openDeviceDialog(device = null) {
   const form = $("#device-form");
   form.reset();
   form.elements.id.value = device?.id || "";
-  form.elements.default_password.value = device?.default_password || "";
+  form.elements.wialon_pass.value = device?.wialon_pass || "";
+  form.elements.galaktika_pass.value = device?.galaktika_pass || "";
+  form.elements.trackring_pass.value = device?.trackring_pass || "";
   form.elements.notes.value = device?.notes || "";
   $("#device-in-constructor").checked = device ? Boolean(device.in_constructor) : true;
 
