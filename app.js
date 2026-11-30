@@ -35,6 +35,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const CUSTOM_OPTION = "__custom__";
 const STORAGE_KEY = "tracker_hub_static_db_v1";
 const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
+const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
 const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
 let storageWarningShown = false;
@@ -70,6 +71,47 @@ function safeStorageSet(key, value) {
   } catch {
     return false;
   }
+}
+
+function modelDeletedKey(brand, model) {
+  return `${normalizeName(brand)}|${normalizeName(model)}`;
+}
+
+function loadDeletedModels() {
+  const raw = safeStorageGet(DELETED_MODELS_STORAGE_KEY);
+  if (!raw) return new Set();
+  try {
+    const parsed = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDeletedModels(set) {
+  safeStorageSet(DELETED_MODELS_STORAGE_KEY, JSON.stringify([...set]));
+}
+
+function isModelDeleted(brand, model) {
+  return loadDeletedModels().has(modelDeletedKey(brand, model));
+}
+
+function markModelDeleted(brand, model) {
+  const set = loadDeletedModels();
+  set.add(modelDeletedKey(brand, model));
+  expandModelName(brand, model).forEach((part) => {
+    set.add(modelDeletedKey(brand, part));
+  });
+  saveDeletedModels(set);
+}
+
+function unmarkModelDeleted(brand, model) {
+  const set = loadDeletedModels();
+  let changed = set.delete(modelDeletedKey(brand, model));
+  expandModelName(brand, model).forEach((part) => {
+    if (set.delete(modelDeletedKey(brand, part))) changed = true;
+  });
+  if (changed) saveDeletedModels(set);
 }
 
 function createDefaultGatewayProfile(index = 1, overrides = {}) {
@@ -594,9 +636,10 @@ function resolvePasswordValue(presetValue, device) {
 }
 
 function getBrandsList(constructorOnly = false) {
-  const source = constructorOnly
-    ? state.devices.filter((device) => Boolean(device.in_constructor))
-    : state.devices;
+  const deleted = loadDeletedModels();
+  const source = state.devices
+    .filter((device) => !deleted.has(modelDeletedKey(device.brand, device.model)))
+    .filter((device) => !constructorOnly || Boolean(device.in_constructor));
   return [...new Set(source.map((device) => device.brand))].sort((a, b) => a.localeCompare(b, "ru"));
 }
 
@@ -635,8 +678,11 @@ function expandModelName(brand, modelName) {
 }
 
 function getModelsForBrand(brand, constructorOnly = true) {
+  const deleted = loadDeletedModels();
   const dbDevices = state.devices.filter(
-    (d) => d.brand === brand && (!constructorOnly || Boolean(d.in_constructor)),
+    (d) => d.brand === brand
+      && !deleted.has(modelDeletedKey(d.brand, d.model))
+      && (!constructorOnly || Boolean(d.in_constructor)),
   );
   const baseDevice = dbDevices[0];
   if (!baseDevice) return [];
@@ -657,7 +703,7 @@ function getModelsForBrand(brand, constructorOnly = true) {
     const expanded = expandModelName(brand, d.model);
     expanded.forEach((label) => {
       const norm = normalizeName(label);
-      if (!norm || seenNormalized.has(norm)) return;
+      if (!norm || seenNormalized.has(norm) || deleted.has(modelDeletedKey(brand, label))) return;
       seenNormalized.add(norm);
       const catMatch = findCatalogModel(label);
       models.push({
@@ -678,7 +724,7 @@ function getModelsForBrand(brand, constructorOnly = true) {
     const label = String(catModel.model || "").trim();
     if (!label) return;
     const norm = normalizeName(label);
-    if (!norm || seenNormalized.has(norm)) return;
+    if (!norm || seenNormalized.has(norm) || deleted.has(modelDeletedKey(brand, label))) return;
     if (norm === normalizeName(brand)) return;
     const isGenericPrefix = models.some((m) => m.label.toLowerCase().startsWith(`${label.toLowerCase()} `));
     if (isGenericPrefix) return;
@@ -1594,8 +1640,10 @@ function renderDevicesList(devices) {
 }
 
 function filterDevices(query, ctorFilter = state.devicesConstructorFilter) {
+  const deleted = loadDeletedModels();
   const q = (query || "").trim().toLowerCase();
   return state.devices.filter((device) => {
+    if (deleted.has(modelDeletedKey(device.brand, device.model))) return false;
     if (ctorFilter === "in" && !device.in_constructor) return false;
     if (ctorFilter === "out" && device.in_constructor) return false;
     if (!q) return true;
@@ -1791,6 +1839,8 @@ function openDeviceDialog(device = null) {
   }
 
   $("#device-dialog-title").textContent = device ? "Изменить устройство" : "Новое устройство";
+  const deleteBtn = $("#delete-device-from-dialog");
+  if (deleteBtn) deleteBtn.hidden = !device;
   $("#device-dialog").showModal();
 }
 
@@ -1995,11 +2045,61 @@ $("#device-form").addEventListener("submit", (event) => {
     toast("Такое устройство уже есть в базе.", true);
     return;
   }
+  unmarkModelDeleted(data.brand, data.model);
   addOrUpdateDevice(data, id || null);
   $("#device-dialog").close();
   toast(id ? "Устройство обновлено." : "Устройство добавлено.");
   render();
 });
+
+function deleteDeviceById(deviceId) {
+  const target = state.devices.find((item) => item.id === Number(deviceId));
+  if (!target) return false;
+  if (!confirm(`Удалить ${target.brand} ${target.model} вместе со всеми командами?`)) return false;
+  markModelDeleted(target.brand, target.model);
+  state.devices = state.devices.filter((entry) => entry.id !== Number(deviceId));
+  state.commands = state.commands.filter((entry) => entry.device_id !== Number(deviceId));
+  if (state.selectedBrand === target.brand) {
+    const remainingForBrand = getModelsForBrand(target.brand);
+    if (!remainingForBrand.length) {
+      state.selectedBrand = "";
+      state.ctorModelKey = "";
+      state.ctorCommandId = "";
+    }
+  }
+  state.catalogTree = convertPortsCatalog(state.portsCatalog, state.devices).brands;
+  persistDatabase();
+  toast("Устройство и его команды удалены.");
+  return true;
+}
+
+const editDeviceModelNameBtn = $("#edit-device-model-name");
+if (editDeviceModelNameBtn) {
+  editDeviceModelNameBtn.addEventListener("click", () => {
+    const select = $("#device-model-select");
+    const custom = $("#device-model-custom");
+    if (!select || !custom) return;
+    const currentLabel = select.value === CUSTOM_OPTION ? custom.value : select.value;
+    select.value = CUSTOM_OPTION;
+    custom.hidden = false;
+    custom.required = true;
+    custom.value = currentLabel || "";
+    custom.focus();
+    custom.select();
+  });
+}
+
+const deleteDeviceFromDialogBtn = $("#delete-device-from-dialog");
+if (deleteDeviceFromDialogBtn) {
+  deleteDeviceFromDialogBtn.addEventListener("click", () => {
+    const id = $("#device-form")?.elements.id.value;
+    if (!id) return;
+    if (deleteDeviceById(id)) {
+      $("#device-dialog")?.close();
+      render();
+    }
+  });
+}
 
 $("#preset-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -2093,14 +2193,7 @@ document.addEventListener("click", async (event) => {
     if (action === "edit-device") openDeviceDialog(device);
     if (action === "edit-preset") openPresetDialog(preset);
     if (action === "delete-device") {
-      if (confirm(`Удалить ${device.brand} ${device.model} вместе со всеми командами?`)) {
-        state.devices = state.devices.filter((entry) => entry.id !== Number(id));
-        state.commands = state.commands.filter((entry) => entry.device_id !== Number(id));
-        state.catalogTree = convertPortsCatalog(state.portsCatalog, state.devices).brands;
-        persistDatabase();
-        toast("Устройство и его команды удалены.");
-        render();
-      }
+      if (deleteDeviceById(id)) render();
     }
     if (action === "delete-preset") {
       if (confirm(`Удалить сервер «${preset.name}»?`)) {

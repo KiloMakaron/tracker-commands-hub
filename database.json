@@ -20,7 +20,7 @@
       "device_type": "tracker",
       "default_password": "",
       "notes": "",
-      "wialon_port": "20612",
+      "wialon_port": "21336",
       "galaktika_port": "5610",
       "trackring_port": "9111",
       "in_constructor": true
@@ -32,7 +32,7 @@
       "device_type": "tracker",
       "default_password": "",
       "notes": "",
-      "wialon_port": "20100",
+      "wialon_port": "21626",
       "galaktika_port": "6800",
       "trackring_port": "9111",
       "in_constructor": false
@@ -44,7 +44,7 @@
       "device_type": "tracker",
       "default_password": "",
       "notes": "",
-      "wialon_port": "20952",
+      "wialon_port": "20711",
       "galaktika_port": "5183",
       "trackring_port": "9111",
       "in_constructor": false
@@ -68,7 +68,7 @@
       "device_type": "tracker",
       "default_password": "",
       "notes": "",
-      "wialon_port": "20232",
+      "wialon_port": "21855",
       "galaktika_port": "5100",
       "trackring_port": "9117",
       "in_constructor": false

@@ -72,7 +72,13 @@
         <input id="command-in-constructor" name="in_constructor" type="checkbox" checked>
         <span>Показывать в списке конструктора</span>
       </label>
-      <div class="modal-actions"><button type="button" class="button button-secondary close-dialog">Отмена</button><button class="button button-primary">Сохранить</button></div>
+      <div class="modal-actions modal-actions-split">
+        <button type="button" id="delete-device-from-dialog" class="button button-secondary danger-text" hidden>🗑 Удалить</button>
+        <div class="modal-actions-group">
+          <button type="button" class="button button-secondary close-dialog">Отмена</button>
+          <button class="button button-primary">Сохранить</button>
+        </div>
+      </div>
     </form>
   </dialog>
 
@@ -86,7 +92,10 @@
           <input id="device-brand-custom" maxlength="120" placeholder="Введите бренд" hidden>
         </label>
         <label>Модель
-          <select id="device-model-select" required></select>
+          <div class="model-input-row">
+            <select id="device-model-select" required></select>
+            <button type="button" id="edit-device-model-name" class="icon-button" title="Переименовать модель" aria-label="Переименовать модель">✎</button>
+          </div>
           <input id="device-model-custom" maxlength="120" placeholder="Введите модель" hidden>
         </label>
       </div>
@@ -103,7 +112,13 @@
         <input id="device-in-constructor" name="in_constructor" type="checkbox" checked>
         <span>Показывать в конструкторе</span>
       </label>
-      <div class="modal-actions"><button type="button" class="button button-secondary close-dialog">Отмена</button><button class="button button-primary">Сохранить</button></div>
+      <div class="modal-actions modal-actions-split">
+        <button type="button" id="delete-device-from-dialog" class="button button-secondary danger-text" hidden>🗑 Удалить</button>
+        <div class="modal-actions-group">
+          <button type="button" class="button button-secondary close-dialog">Отмена</button>
+          <button class="button button-primary">Сохранить</button>
+        </div>
+      </div>
     </form>
   </dialog>
 
