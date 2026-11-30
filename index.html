@@ -125,6 +125,16 @@
         <button type="button" class="icon-button close-dialog" aria-label="Закрыть">×</button>
       </div>
       <p class="gateway-hint" id="sms-gateway-hint" hidden></p>
+      <div class="gateway-profile-bar">
+        <label>Профиль телефона
+          <select id="gateway-profile-select"></select>
+        </label>
+        <button type="button" id="add-gateway-profile" class="button button-secondary gateway-profile-btn" title="Добавить телефон">＋</button>
+        <button type="button" id="delete-gateway-profile" class="button button-secondary gateway-profile-btn danger-text" title="Удалить профиль">Удалить</button>
+      </div>
+      <label>Название телефона
+        <input name="profileName" required maxlength="60" placeholder="Например, Телефон 1">
+      </label>
       <label>URL прокси
         <input name="proxyUrl" type="url" required placeholder="https://204-44-125-5.sslip.io/sms-proxy" autocomplete="url">
       </label>

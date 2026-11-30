@@ -72,12 +72,24 @@ function safeStorageSet(key, value) {
   }
 }
 
-function defaultGatewayState() {
+function createDefaultGatewayProfile(index = 1, overrides = {}) {
   return {
-    proxyUrl: DEFAULT_SMS_PROXY_URL,
-    username: "",
-    password: "",
-    simNumber: 2,
+    id: String(overrides.id || `phone-${index}`),
+    name: typeof overrides.name === "string" && overrides.name.trim() ? overrides.name.trim() : `Телефон ${index}`,
+    proxyUrl: typeof overrides.proxyUrl === "string" && overrides.proxyUrl.trim()
+      ? overrides.proxyUrl.trim().replace(/\/+$/, "")
+      : DEFAULT_SMS_PROXY_URL,
+    username: typeof overrides.username === "string" ? overrides.username : "",
+    password: typeof overrides.password === "string" ? overrides.password : "",
+    simNumber: Number(overrides.simNumber) === 1 ? 1 : 2,
+  };
+}
+
+function defaultGatewayState() {
+  const first = createDefaultGatewayProfile(1);
+  return {
+    activeProfileId: first.id,
+    profiles: [first],
     recentPhones: [],
     history: [],
   };
@@ -89,11 +101,23 @@ function loadGatewaySettings() {
   if (!raw) return fallback;
   try {
     const parsed = JSON.parse(raw);
+    let profiles = [];
+    if (Array.isArray(parsed.profiles) && parsed.profiles.length) {
+      profiles = parsed.profiles.map((item, idx) => createDefaultGatewayProfile(idx + 1, item || {}));
+    } else {
+      profiles = [createDefaultGatewayProfile(1, {
+        proxyUrl: parsed.proxyUrl,
+        username: parsed.username,
+        password: parsed.password,
+        simNumber: parsed.simNumber,
+      })];
+    }
+    const activeProfileId = profiles.some((p) => p.id === parsed.activeProfileId)
+      ? parsed.activeProfileId
+      : profiles[0].id;
     return {
-      proxyUrl: typeof parsed.proxyUrl === "string" && parsed.proxyUrl.trim() ? parsed.proxyUrl.trim() : DEFAULT_SMS_PROXY_URL,
-      username: typeof parsed.username === "string" ? parsed.username : "",
-      password: typeof parsed.password === "string" ? parsed.password : "",
-      simNumber: Number(parsed.simNumber) === 1 ? 1 : 2,
+      activeProfileId,
+      profiles,
       recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
       history: Array.isArray(parsed.history) ? parsed.history.slice(0, 25) : [],
     };
@@ -102,8 +126,18 @@ function loadGatewaySettings() {
   }
 }
 
+function getActiveGatewayProfile() {
+  const gw = state.gateway || loadGatewaySettings();
+  const profiles = Array.isArray(gw.profiles) && gw.profiles.length ? gw.profiles : [createDefaultGatewayProfile(1)];
+  return profiles.find((p) => p.id === gw.activeProfileId) || profiles[0];
+}
+
 function saveGatewaySettings() {
   if (!state.gateway) state.gateway = loadGatewaySettings();
+  const profiles = (state.gateway.profiles || []).map((p, idx) => createDefaultGatewayProfile(idx + 1, p));
+  const activeProfileId = profiles.some((p) => p.id === state.gateway.activeProfileId)
+    ? state.gateway.activeProfileId
+    : (profiles[0]?.id || "phone-1");
   const sanitizedHistory = (state.gateway.history || []).slice(0, 25).map((item) => ({
     id: String(item.id || ""),
     direction: item.direction === "in" ? "in" : "out",
@@ -112,12 +146,11 @@ function saveGatewaySettings() {
     timestamp: String(item.timestamp || ""),
     simNumber: Number(item.simNumber) === 1 ? 1 : 2,
     status: String(item.status || ""),
+    gatewayName: String(item.gatewayName || ""),
   }));
   const saved = safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify({
-    proxyUrl: state.gateway.proxyUrl || DEFAULT_SMS_PROXY_URL,
-    username: state.gateway.username || "",
-    password: state.gateway.password || "",
-    simNumber: Number(state.gateway.simNumber) === 1 ? 1 : 2,
+    activeProfileId,
+    profiles,
     recentPhones: (state.gateway.recentPhones || []).slice(0, 8),
     history: sanitizedHistory,
   }));
@@ -129,18 +162,20 @@ function saveGatewaySettings() {
   return saved;
 }
 
-function isGatewayConfigured() {
-  const gw = state.gateway || loadGatewaySettings();
-  return Boolean(gw.proxyUrl?.trim() && gw.username?.trim() && gw.password);
+function isGatewayConfigured(profile = getActiveGatewayProfile()) {
+  return Boolean(profile?.proxyUrl?.trim() && profile?.username?.trim() && profile?.password);
 }
 
 function updateGatewayIndicator() {
   const dot = $("#gateway-status-dot");
   const btn = $("#sms-gateway-button");
-  const configured = isGatewayConfigured();
+  const profile = getActiveGatewayProfile();
+  const configured = isGatewayConfigured(profile);
   if (dot) dot.classList.toggle("is-ready", configured);
   if (btn) {
-    btn.title = configured ? "SMS-шлюз настроен" : "Настройки SMS-шлюза (не настроен)";
+    btn.title = configured
+      ? `SMS-шлюз: ${profile.name} (настроен)`
+      : `Настройки SMS-шлюза (${profile.name}: не настроен)`;
     btn.setAttribute("aria-label", btn.title);
   }
 }
@@ -793,12 +828,12 @@ function normalizeInboxPayload(payload) {
 }
 
 async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
-  if (!isGatewayConfigured()) {
-    if (!silent) openGatewayDialog("Заполните URL прокси, логин и пароль для проверки ответов.");
+  const profile = getActiveGatewayProfile();
+  if (!isGatewayConfigured(profile)) {
+    if (!silent) openGatewayDialog(`Заполните URL прокси, логин и пароль для профиля «${profile.name}».`);
     return null;
   }
-  const gw = state.gateway;
-  const baseUrl = gw.proxyUrl.replace(/\/+$/, "");
+  const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
   const normalizedPhone = normalizePhoneForSend(phoneRaw);
   const phoneQuery = normalizedPhone ? encodeURIComponent(normalizedPhone) : "";
   state.gatewayChecking = true;
@@ -811,7 +846,7 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
       method: "GET",
       headers: {
         "Content-Type": "application/json",
-        Authorization: encodeBasicAuth(gw.username, gw.password),
+        Authorization: encodeBasicAuth(profile.username, profile.password),
       },
     });
     if (response.status === 404) {
@@ -917,8 +952,9 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
     $("#ctor-sim-input")?.focus();
     return;
   }
-  if (!isGatewayConfigured()) {
-    openGatewayDialog("Заполните URL прокси, логин и пароль для отправки через SMS-шлюз.");
+  const profile = getActiveGatewayProfile();
+  if (!isGatewayConfigured(profile)) {
+    openGatewayDialog(`Заполните URL прокси, логин и пароль для профиля «${profile.name}».`);
     return;
   }
   if (trimmedText.includes("{")) {
@@ -926,11 +962,10 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
     if (!confirmed) return;
   }
 
-  const gw = state.gateway;
-  const baseUrl = gw.proxyUrl.replace(/\/+$/, "");
+  const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
   const chosenSim = Number(simNumber) === 1 ? 1 : 2;
   state.gatewaySending = true;
-  state.gatewayStatus = { text: `Отправка SMS на ${normalizedPhone} (SIM ${chosenSim})…`, tone: "neutral" };
+  state.gatewayStatus = { text: `Отправка SMS (${profile.name}, SIM ${chosenSim}) на ${normalizedPhone}…`, tone: "neutral" };
   updateGatewayUi();
 
   try {
@@ -938,7 +973,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: encodeBasicAuth(gw.username, gw.password),
+        Authorization: encodeBasicAuth(profile.username, profile.password),
       },
       body: JSON.stringify({
         message: trimmedText,
@@ -966,9 +1001,10 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       timestamp: new Date().toISOString(),
       simNumber: chosenSim,
       status: `Отправлено (HTTP ${response.status})`,
+      gatewayName: profile.name,
     });
     state.gatewaySending = false;
-    toast(`SMS отправлено на ${normalizedPhone} (SIM ${chosenSim}).`);
+    toast(`SMS отправлено (${profile.name}, SIM ${chosenSim}) на ${normalizedPhone}.`);
     startInboxPolling(normalizedPhone);
   } catch (error) {
     state.gatewaySending = false;
@@ -1019,7 +1055,9 @@ function renderConstructor(panel, models, activeModel, commands) {
     : "";
   const smsHref = `sms:${simValue.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
   const recentPhones = state.gateway?.recentPhones || [];
-  const activeSimSlot = Number(state.ctorSimSlot ?? state.gateway?.simNumber ?? 2) === 1 ? 1 : 2;
+  const gatewayProfiles = state.gateway?.profiles || [createDefaultGatewayProfile(1)];
+  const activeGateway = getActiveGatewayProfile();
+  const activeSimSlot = Number(state.ctorSimSlot ?? activeGateway.simNumber ?? 2) === 1 ? 1 : 2;
 
   panel.innerHTML = `<div class="ctor-shell">
     <div class="ctor-topbar">
@@ -1084,6 +1122,11 @@ function renderConstructor(panel, models, activeModel, commands) {
       <h2 class="ctor-step-title">4. Готовая SMS</h2>
       <output class="ctor-result" id="ctor-result-text">${escapeHtml(assembled || "Выберите или добавьте команду")}</output>
       <div class="ctor-gateway-row">
+        <label class="ctor-field">Телефон (шлюз)
+          <select id="ctor-gateway-profile">
+            ${gatewayProfiles.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === activeGateway.id ? "selected" : ""}>${escapeHtml(p.name)}${isGatewayConfigured(p) ? "" : " (не настроен)"}</option>`).join("")}
+          </select>
+        </label>
         <label class="ctor-field">Недавние номера
           <select id="ctor-phone-history-select" ${recentPhones.length ? "" : "disabled"}>
             <option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>
@@ -1189,6 +1232,14 @@ function renderConstructor(panel, models, activeModel, commands) {
     applyPhoneValue(event.target.value, { fallbackPlus7: true });
   });
 
+  $("#ctor-gateway-profile").addEventListener("change", (event) => {
+    state.gateway.activeProfileId = event.target.value;
+    const chosen = getActiveGatewayProfile();
+    state.ctorSimSlot = chosen.simNumber;
+    if ($("#ctor-gateway-sim")) $("#ctor-gateway-sim").value = String(chosen.simNumber);
+    saveGatewaySettings();
+  });
+
   $("#ctor-gateway-sim").addEventListener("change", (event) => {
     state.ctorSimSlot = Number(event.target.value) === 1 ? 1 : 2;
   });
@@ -1218,7 +1269,7 @@ function renderConstructor(panel, models, activeModel, commands) {
     if (!activeCommand || state.gatewaySending) return;
     const phone = ($("#ctor-sim-input")?.value || "").trim();
     const messageText = $("#ctor-result-text")?.textContent || "";
-    const simSlot = Number($("#ctor-gateway-sim")?.value || state.gateway?.simNumber || 2);
+    const simSlot = Number($("#ctor-gateway-sim")?.value || getActiveGatewayProfile().simNumber || 2);
     await sendSmsViaGateway(phone, messageText, simSlot);
   });
 
@@ -2038,22 +2089,45 @@ document.addEventListener("click", (event) => {
   }
 });
 
+let editingGatewayProfileId = "";
+
+function fillGatewayFormProfile(profileId) {
+  const gw = state.gateway || loadGatewaySettings();
+  const profiles = gw.profiles || [createDefaultGatewayProfile(1)];
+  const profile = profiles.find((p) => p.id === profileId) || profiles[0];
+  editingGatewayProfileId = profile.id;
+
+  const form = $("#sms-gateway-form");
+  const select = $("#gateway-profile-select");
+  const deleteBtn = $("#delete-gateway-profile");
+  const passInput = $("#gateway-password-input");
+  const toggleBtn = $("#toggle-gateway-password");
+  if (!form) return;
+
+  if (select) {
+    select.innerHTML = profiles.map((p) =>
+      `<option value="${escapeHtml(p.id)}" ${p.id === profile.id ? "selected" : ""}>${escapeHtml(p.name)}${isGatewayConfigured(p) ? "" : " (не настроен)"}</option>`,
+    ).join("");
+  }
+  if (deleteBtn) deleteBtn.disabled = profiles.length <= 1;
+
+  form.elements.profileName.value = profile.name || "";
+  form.elements.proxyUrl.value = profile.proxyUrl || DEFAULT_SMS_PROXY_URL;
+  form.elements.username.value = profile.username || "";
+  form.elements.password.value = profile.password || "";
+  form.elements.simNumber.value = String(Number(profile.simNumber) === 1 ? 1 : 2);
+  if (passInput) passInput.type = "password";
+  if (toggleBtn) toggleBtn.textContent = "Показать";
+}
+
 function openGatewayDialog(hintMessage = "") {
   const gw = state.gateway || loadGatewaySettings();
   state.gateway = gw;
   const dialog = $("#sms-gateway-dialog");
-  const form = $("#sms-gateway-form");
   const hint = $("#sms-gateway-hint");
-  const passInput = $("#gateway-password-input");
-  const toggleBtn = $("#toggle-gateway-password");
-  if (!dialog || !form) return;
+  if (!dialog) return;
 
-  form.elements.proxyUrl.value = gw.proxyUrl || DEFAULT_SMS_PROXY_URL;
-  form.elements.username.value = gw.username || "";
-  form.elements.password.value = gw.password || "";
-  form.elements.simNumber.value = String(Number(gw.simNumber) === 1 ? 1 : 2);
-  if (passInput) passInput.type = "password";
-  if (toggleBtn) toggleBtn.textContent = "Показать";
+  fillGatewayFormProfile(gw.activeProfileId);
 
   if (hint) {
     hint.textContent = hintMessage;
@@ -2065,6 +2139,46 @@ function openGatewayDialog(hintMessage = "") {
 const smsGatewayButton = $("#sms-gateway-button");
 if (smsGatewayButton) {
   smsGatewayButton.addEventListener("click", () => openGatewayDialog());
+}
+
+const gatewayProfileSelect = $("#gateway-profile-select");
+if (gatewayProfileSelect) {
+  gatewayProfileSelect.addEventListener("change", (event) => {
+    fillGatewayFormProfile(event.target.value);
+  });
+}
+
+const addGatewayProfileBtn = $("#add-gateway-profile");
+if (addGatewayProfileBtn) {
+  addGatewayProfileBtn.addEventListener("click", () => {
+    const gw = state.gateway || loadGatewaySettings();
+    const nextIndex = (gw.profiles?.length || 0) + 1;
+    const newProfile = createDefaultGatewayProfile(nextIndex, {
+      id: `phone-${Date.now().toString(36)}`,
+      name: `Телефон ${nextIndex}`,
+    });
+    gw.profiles = [...(gw.profiles || []), newProfile];
+    state.gateway = gw;
+    fillGatewayFormProfile(newProfile.id);
+    $("#sms-gateway-form")?.elements.username?.focus();
+  });
+}
+
+const deleteGatewayProfileBtn = $("#delete-gateway-profile");
+if (deleteGatewayProfileBtn) {
+  deleteGatewayProfileBtn.addEventListener("click", () => {
+    const gw = state.gateway || loadGatewaySettings();
+    if ((gw.profiles?.length || 0) <= 1) return;
+    gw.profiles = gw.profiles.filter((p) => p.id !== editingGatewayProfileId);
+    if (gw.activeProfileId === editingGatewayProfileId) {
+      gw.activeProfileId = gw.profiles[0]?.id || "phone-1";
+    }
+    state.gateway = gw;
+    saveGatewaySettings();
+    fillGatewayFormProfile(gw.activeProfileId);
+    toast("Профиль телефона удалён.");
+    if (state.view === "constructor") render();
+  });
 }
 
 const toggleGatewayPasswordBtn = $("#toggle-gateway-password");
@@ -2082,22 +2196,19 @@ const clearGatewayCredsBtn = $("#clear-gateway-creds");
 if (clearGatewayCredsBtn) {
   clearGatewayCredsBtn.addEventListener("click", () => {
     stopInboxPolling();
-    state.gateway = {
-      ...defaultGatewayState(),
-      recentPhones: state.gateway?.recentPhones || [],
-      history: state.gateway?.history || [],
-    };
+    const gw = state.gateway || loadGatewaySettings();
+    gw.profiles = (gw.profiles || [createDefaultGatewayProfile(1)]).map((p) =>
+      p.id === editingGatewayProfileId
+        ? { ...p, proxyUrl: DEFAULT_SMS_PROXY_URL, username: "", password: "", simNumber: 2 }
+        : p,
+    );
+    state.gateway = gw;
     saveGatewaySettings();
-    const form = $("#sms-gateway-form");
-    if (form) {
-      form.elements.proxyUrl.value = DEFAULT_SMS_PROXY_URL;
-      form.elements.username.value = "";
-      form.elements.password.value = "";
-      form.elements.simNumber.value = "2";
-    }
+    fillGatewayFormProfile(editingGatewayProfileId);
     const hint = $("#sms-gateway-hint");
     if (hint) hint.hidden = true;
-    toast("Доступы SMS-шлюза очищены.");
+    toast("Доступы выбранного профиля очищены.");
+    if (state.view === "constructor") render();
   });
 }
 
@@ -2106,6 +2217,7 @@ if (smsGatewayForm) {
   smsGatewayForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(smsGatewayForm));
+    const profileName = String(data.profileName || "").trim() || "Телефон";
     const proxyUrl = String(data.proxyUrl || "").trim().replace(/\/+$/, "");
     const username = String(data.username || "").trim();
     const password = String(data.password || "");
@@ -2114,17 +2226,25 @@ if (smsGatewayForm) {
       toast("Укажите URL прокси, логин и пароль.", true);
       return;
     }
-    state.gateway = {
-      ...(state.gateway || loadGatewaySettings()),
+    const gw = state.gateway || loadGatewaySettings();
+    const updatedProfile = createDefaultGatewayProfile(1, {
+      id: editingGatewayProfileId || gw.activeProfileId,
+      name: profileName,
       proxyUrl,
       username,
       password,
       simNumber,
-    };
+    });
+    const exists = (gw.profiles || []).some((p) => p.id === updatedProfile.id);
+    gw.profiles = exists
+      ? gw.profiles.map((p) => (p.id === updatedProfile.id ? updatedProfile : p))
+      : [...(gw.profiles || []), updatedProfile];
+    gw.activeProfileId = updatedProfile.id;
+    state.gateway = gw;
     state.ctorSimSlot = simNumber;
     saveGatewaySettings();
     $("#sms-gateway-dialog")?.close();
-    toast("Настройки SMS-шлюза сохранены.");
+    toast(`Настройки «${updatedProfile.name}» сохранены.`);
     if (state.view === "constructor") render();
   });
 }
