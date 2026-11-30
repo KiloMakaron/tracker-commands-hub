@@ -600,47 +600,107 @@ function getBrandsList(constructorOnly = false) {
   return [...new Set(source.map((device) => device.brand))].sort((a, b) => a.localeCompare(b, "ru"));
 }
 
+function expandModelName(brand, modelName) {
+  const raw = String(modelName || "").trim();
+  if (!raw) return [];
+  if (brand === "Протоколы Wialon" || !raw.includes("/")) return [raw];
+
+  const parenMatch = raw.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  if (parenMatch) {
+    const outerPrefix = parenMatch[1].trim();
+    const innerParts = parenMatch[2].split("/").map((s) => s.trim()).filter(Boolean);
+    if (innerParts.length > 1) {
+      return innerParts.map((part) => (
+        part.toLowerCase().startsWith(outerPrefix.toLowerCase()) ? part : `${outerPrefix} ${part}`
+      ));
+    }
+  }
+
+  const parts = raw.split("/").map((s) => s.trim()).filter(Boolean);
+  if (parts.length <= 1) return [raw];
+
+  const firstWords = parts[0].split(/\s+/);
+  const hasPrefix = firstWords.length >= 2;
+  const firstPrefix = hasPrefix ? firstWords[0] : "";
+  const seriesToken = hasPrefix ? firstWords[1] : "";
+  const seriesLetters = seriesToken.match(/^[A-Za-zА-Яа-яЁё-]+/)?.[0] || "";
+
+  return parts.map((part, idx) => {
+    if (idx === 0 || !hasPrefix) return part;
+    if (part.toLowerCase().startsWith(firstPrefix.toLowerCase())) return part;
+    if (/^\d+[a-zA-Zа-яА-Я-]*$/.test(part)) return `${firstPrefix} ${part}`;
+    if (seriesLetters.length >= 2 && part.startsWith(seriesLetters)) return `${firstPrefix} ${part}`;
+    return part;
+  });
+}
+
 function getModelsForBrand(brand, constructorOnly = true) {
   const dbDevices = state.devices.filter(
     (d) => d.brand === brand && (!constructorOnly || Boolean(d.in_constructor)),
   );
-  const models = dbDevices.map((d) => ({
-    key: `db:${d.id}`,
-    label: d.model,
-    dbDeviceId: d.id,
-    device_type: d.device_type,
-    default_password: d.default_password || "",
-    notes: d.notes || "",
-    wialon_port: d.wialon_port || "",
-    galaktika_port: d.galaktika_port || "",
-    trackring_port: d.trackring_port || "",
-  }));
-
   const baseDevice = dbDevices[0];
-  if (!baseDevice) return models;
+  if (!baseDevice) return [];
 
   const catalogBrand = state.catalogTree.find(
     (entry) => entry.brand.toLowerCase() === brand.toLowerCase(),
   );
-  if (catalogBrand && Array.isArray(catalogBrand.models)) {
-    const existingLower = new Set(models.map((m) => m.label.toLowerCase()));
-    catalogBrand.models.forEach((catModel) => {
-      if (!catModel.model || existingLower.has(catModel.model.toLowerCase())) return;
-      if (catModel.model.toLowerCase() === brand.toLowerCase()) return;
+  const catalogModels = Array.isArray(catalogBrand?.models) ? catalogBrand.models : [];
+  const findCatalogModel = (label) => {
+    const target = normalizeName(label);
+    return catalogModels.find((item) => normalizeName(item.model) === target) || null;
+  };
+
+  const models = [];
+  const seenNormalized = new Set();
+
+  dbDevices.forEach((d) => {
+    const expanded = expandModelName(brand, d.model);
+    expanded.forEach((label) => {
+      const norm = normalizeName(label);
+      if (!norm || seenNormalized.has(norm)) return;
+      seenNormalized.add(norm);
+      const catMatch = findCatalogModel(label);
       models.push({
-        key: `cat:${brand}|${catModel.model}`,
-        label: catModel.model,
-        dbDeviceId: baseDevice.id,
-        device_type: catModel.device_type || baseDevice.device_type,
-        default_password: baseDevice.default_password || "",
-        notes: baseDevice.notes || "",
-        wialon_port: catModel.wialon_port || baseDevice.wialon_port || "",
-        galaktika_port: catModel.galaktika_port || baseDevice.galaktika_port || "",
-        trackring_port: catModel.trackring_port || baseDevice.trackring_port || "",
+        key: expanded.length > 1 ? `db:${d.id}:${norm}` : `db:${d.id}`,
+        label,
+        dbDeviceId: d.id,
+        device_type: catMatch?.device_type || d.device_type,
+        default_password: d.default_password || "",
+        notes: d.notes || "",
+        wialon_port: catMatch?.wialon_port || d.wialon_port || "",
+        galaktika_port: catMatch?.galaktika_port || d.galaktika_port || "",
+        trackring_port: catMatch?.trackring_port || d.trackring_port || "",
       });
     });
-  }
+  });
+
+  catalogModels.forEach((catModel) => {
+    const label = String(catModel.model || "").trim();
+    if (!label) return;
+    const norm = normalizeName(label);
+    if (!norm || seenNormalized.has(norm)) return;
+    if (norm === normalizeName(brand)) return;
+    const isGenericPrefix = models.some((m) => m.label.toLowerCase().startsWith(`${label.toLowerCase()} `));
+    if (isGenericPrefix) return;
+    seenNormalized.add(norm);
+    models.push({
+      key: `cat:${brand}|${label}`,
+      label,
+      dbDeviceId: baseDevice.id,
+      device_type: catMatchOrBase(catModel.device_type, baseDevice.device_type),
+      default_password: baseDevice.default_password || "",
+      notes: baseDevice.notes || "",
+      wialon_port: catModel.wialon_port || baseDevice.wialon_port || "",
+      galaktika_port: catModel.galaktika_port || baseDevice.galaktika_port || "",
+      trackring_port: catModel.trackring_port || baseDevice.trackring_port || "",
+    });
+  });
+
   return models;
+}
+
+function catMatchOrBase(val, fallback) {
+  return val || fallback;
 }
 
 function renderBrandGrid(panel) {
@@ -1460,7 +1520,9 @@ function render() {
         panel.setAttribute("aria-busy", "false");
         return;
       }
-      const activeModel = models.find((m) => m.key === state.ctorModelKey) || models[0];
+      const activeModel = models.find((m) => m.key === state.ctorModelKey)
+        || (state.ctorModelKey.startsWith("db:") ? models.find((m) => `db:${m.dbDeviceId}` === state.ctorModelKey) : null)
+        || models[0];
       state.ctorModelKey = activeModel.key;
       const splitModelsBrand = ["Маяки", "Протоколы Wialon"].includes(state.selectedBrand);
       const commands = (!splitModelsBrand || activeModel.key.startsWith("cat:"))
