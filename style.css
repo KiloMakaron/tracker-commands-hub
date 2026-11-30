@@ -363,6 +363,30 @@ h1 {
 .brand-group .data-list {
   border-top: 0;
 }
+.brand-group-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.brand-pass-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.brand-pass-input {
+  width: 140px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 450;
+}
 
 .search-box {
   display: flex;

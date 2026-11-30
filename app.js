@@ -37,6 +37,7 @@ const STORAGE_KEY = "tracker_hub_static_db_v1";
 const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
 const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v2";
 const LEGACY_DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
+const BRAND_PASSWORDS_STORAGE_KEY = "tracker_hub_brand_passwords_v1";
 const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
 let storageWarningShown = false;
@@ -116,6 +117,41 @@ function unmarkModelDeleted(brand, model) {
   if (set.delete(modelDeletedKey(brand, model))) {
     saveDeletedModels(set);
   }
+}
+
+function loadBrandPasswords() {
+  const raw = safeStorageGet(BRAND_PASSWORDS_STORAGE_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBrandPasswords(map) {
+  safeStorageSet(BRAND_PASSWORDS_STORAGE_KEY, JSON.stringify(map || {}));
+}
+
+function getBrandPassword(brand) {
+  const key = normalizeName(brand);
+  if (!key) return "";
+  const map = loadBrandPasswords();
+  return typeof map[key] === "string" ? map[key] : "";
+}
+
+function setBrandPassword(brand, password) {
+  const key = normalizeName(brand);
+  if (!key) return;
+  const map = loadBrandPasswords();
+  const trimmed = String(password || "").trim();
+  if (trimmed) {
+    map[key] = trimmed;
+  } else {
+    delete map[key];
+  }
+  saveBrandPasswords(map);
 }
 
 function createDefaultGatewayProfile(index = 1, overrides = {}) {
@@ -636,7 +672,9 @@ function resolvePortForDevice(preset, device) {
   return preset?.variables?.port ?? "";
 }
 
-function resolvePasswordValue(presetValue, device) {
+function resolvePasswordValue(presetValue, device, brand = device?.brand || state.selectedBrand) {
+  const brandPass = getBrandPassword(brand);
+  if (brandPass !== "") return brandPass;
   const serverPass = presetValue !== undefined && presetValue !== null ? String(presetValue).trim() : "";
   return serverPass !== "" ? serverPass : (device?.default_password || "");
 }
@@ -784,10 +822,10 @@ function currentCtorValues(preset, modelObj) {
   const presetPin = preset.variables?.pin || preset.variables?.pass || "";
   const passVal = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(presetPass, modelObj);
+    : resolvePasswordValue(presetPass, modelObj, state.selectedBrand);
   const pinVal = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(presetPin, modelObj);
+    : resolvePasswordValue(presetPin, modelObj, state.selectedBrand);
   return {
     ...preset.variables,
     port: portVal,
@@ -1219,7 +1257,7 @@ function renderConstructor(panel, models, activeModel, commands) {
     : resolvePortForDevice(preset, activeModel);
   const passValue = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(preset.variables?.pass || preset.variables?.pin || "", activeModel);
+    : resolvePasswordValue(preset.variables?.pass || preset.variables?.pin || "", activeModel, state.selectedBrand);
   const rawSim = safeStorageGet("tracker-hub-sim");
   const simValue = rawSim ? normalizePhoneInput(rawSim) : "+7";
 
@@ -1698,10 +1736,16 @@ function renderDevicesList(devices) {
           <h3>${escapeHtml(brand)}</h3>
           <span class="device-kind">${allBrandDevices.length} мод.</span>
         </div>
-        <label class="constructor-toggle" title="Показывать этот бренд в конструкторе">
-          <input type="checkbox" data-action="toggle-brand-constructor" data-brand="${escapeHtml(brand)}" ${brandInCtor ? "checked" : ""}>
-          <span>Показывать в конструкторе</span>
-        </label>
+        <div class="brand-group-controls">
+          <label class="brand-pass-field">
+            <span>Пароль:</span>
+            <input type="text" class="brand-pass-input" data-action="brand-password" data-brand="${escapeHtml(brand)}" value="${escapeHtml(getBrandPassword(brand))}" placeholder="Пароль бренда" maxlength="120">
+          </label>
+          <label class="constructor-toggle" title="Показывать этот бренд в конструкторе">
+            <input type="checkbox" data-action="toggle-brand-constructor" data-brand="${escapeHtml(brand)}" ${brandInCtor ? "checked" : ""}>
+            <span>Показывать в конструкторе</span>
+          </label>
+        </div>
       </div>
       <div class="data-list">${brandDevices.map((device) => `<article class="data-row">
         <div>
@@ -1755,6 +1799,18 @@ function bindDevicesToggleHandlers(panel) {
       persistDatabase();
       toast(checkbox.checked ? `Бренд «${brand}» добавлен в конструктор.` : `Бренд «${brand}» скрыт из конструктора.`);
       renderDevicesListInPlace(panel);
+    });
+  });
+
+  $$('[data-action="brand-password"]', panel).forEach((input) => {
+    input.addEventListener("change", () => {
+      const brand = input.dataset.brand;
+      setBrandPassword(brand, input.value);
+      input.value = getBrandPassword(brand);
+      if (state.selectedBrand === brand) {
+        state.ctorPassOverride = null;
+      }
+      toast(input.value ? `Пароль для бренда «${brand}» сохранён.` : `Пароль для бренда «${brand}» сброшен.`);
     });
   });
 }
