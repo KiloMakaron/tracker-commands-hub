@@ -897,9 +897,12 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 }
 .gateway-sim-phone-row {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr minmax(136px, 162px) auto;
   gap: 8px;
   align-items: center;
+}
+.gateway-sim-operator-item {
+  min-width: 0;
 }
 .gateway-sim-phone-row .icon-button {
   min-width: 40px;
@@ -1165,15 +1168,33 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   font-size: 11px;
   font-weight: 700;
   line-height: 1.4;
+  border: 1px solid transparent;
 }
 .gw-color-0 { background: #ccfbf1; color: #0f766e; }
 .gw-color-1 { background: #e0e7ff; color: #4338ca; }
 .gw-color-2 { background: #ffe4e6; color: #be123c; }
 .gw-color-3 { background: #fef3c7; color: #92400e; }
+.op-megafon { background: #dcfce7; color: #15803d; border-color: #86efac; }
+.op-beeline { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.op-yota { background: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
+.op-mts { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
 .history-msg-gw-0 { border-right: 4px solid #0f766e; }
 .history-msg-gw-1 { border-right: 4px solid #4338ca; }
 .history-msg-gw-2 { border-right: 4px solid #be123c; }
 .history-msg-gw-3 { border-right: 4px solid #92400e; }
+.history-msg-op-megafon { border-right: 4px solid #15803d; }
+.history-msg-op-beeline { border-right: 4px solid #d97706; }
+.history-msg-op-yota { border-right: 4px solid #0369a1; }
+.history-msg-op-mts { border-right: 4px solid #b91c1c; }
+.ctor-gateway-sim-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ctor-gateway-sim-hints .gw-badge {
+  margin-left: 0;
+}
 @media (max-width: 700px) {
   .history-summary {
     flex-direction: column;

@@ -124,6 +124,48 @@ function unmarkModelDeleted(brand, model) {
   }
 }
 
+const SIM_OPERATOR_LABELS = {
+  megafon: "МегаФон",
+  beeline: "Билайн",
+  yota: "Yota",
+  mts: "МТС",
+};
+
+const VALID_SIM_OPERATORS = new Set(["auto", "megafon", "beeline", "yota", "mts"]);
+
+function normalizeSimOperatorValue(op) {
+  const val = String(op || "").trim().toLowerCase();
+  return VALID_SIM_OPERATORS.has(val) ? val : "auto";
+}
+
+function resolveSimOperator(phone = "", explicitOperator = "auto") {
+  const explicit = normalizeSimOperatorValue(explicitOperator);
+  if (explicit !== "auto") return explicit;
+
+  const raw = String(phone || "").trim().toLowerCase();
+  if (!raw) return "default";
+  if (/megafon|мегафон/.test(raw)) return "megafon";
+  if (/beeline|билайн/.test(raw)) return "beeline";
+  if (/yota|йота/.test(raw)) return "yota";
+  if (/mts|мтс/.test(raw)) return "mts";
+
+  const last10 = normalizePhoneLast10(raw);
+  if (last10.length < 3) return "default";
+  const def = last10.slice(0, 3);
+
+  if (["999"].includes(def)) return "yota";
+  if (["920", "921", "922", "923", "924", "925", "926", "927", "928", "929", "930", "931", "932", "933", "934", "936", "937", "938", "939"].includes(def)) {
+    return "megafon";
+  }
+  if (["903", "905", "906", "909", "960", "961", "962", "963", "964", "965", "966", "967", "968", "969"].includes(def)) {
+    return "beeline";
+  }
+  if (["910", "911", "912", "913", "914", "915", "916", "917", "918", "919", "980", "981", "982", "983", "984", "985", "986", "987", "988", "989"].includes(def)) {
+    return "mts";
+  }
+  return "default";
+}
+
 function normalizeProfileSimPhones(overrides = {}) {
   const candidates = [];
   if (Array.isArray(overrides.simPhones)) candidates.push(...overrides.simPhones);
@@ -134,13 +176,18 @@ function normalizeProfileSimPhones(overrides = {}) {
   const unique = [];
   const seen = new Set();
   candidates.forEach((raw) => {
-    const trimmed = String(raw || "").trim();
+    const rawPhone = typeof raw === "string" ? raw : (raw?.phone ?? "");
+    const rawOperator = typeof raw === "object" && raw !== null ? raw.operator : "auto";
+    const trimmed = String(rawPhone || "").trim();
     if (!trimmed) return;
     const normalized = normalizePhoneForSend(trimmed) || trimmed;
     const key = normalizePhoneLast10(normalized) || normalized;
     if (seen.has(key)) return;
     seen.add(key);
-    unique.push(normalized);
+    unique.push({
+      phone: normalized,
+      operator: normalizeSimOperatorValue(rawOperator),
+    });
   });
   return unique;
 }
@@ -151,7 +198,7 @@ function createDefaultGatewayProfile(index = 1, overrides = {}) {
     id: String(overrides.id || `phone-${index}`),
     name: typeof overrides.name === "string" && overrides.name.trim() ? overrides.name.trim() : `Телефон ${index}`,
     simPhones,
-    simPhone: simPhones[0] || "",
+    simPhone: simPhones[0]?.phone || "",
     proxyUrl: typeof overrides.proxyUrl === "string" && overrides.proxyUrl.trim()
       ? overrides.proxyUrl.trim().replace(/\/+$/, "")
       : DEFAULT_SMS_PROXY_URL,
@@ -169,6 +216,52 @@ function defaultGatewayState() {
     recentPhones: [],
     history: [],
   };
+}
+
+function deduplicateGatewayHistory(history = []) {
+  const toSec = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : Math.floor(t / 1000);
+  };
+  const toMs = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : t;
+  };
+  const sorted = [...(Array.isArray(history) ? history : [])].sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp));
+  const result = [];
+  const byIdKey = new Map();
+  const byContentKey = new Map();
+
+  const mergeMeta = (target, src) => {
+    if (!target.gatewayName && src.gatewayName) target.gatewayName = src.gatewayName;
+    if (!target.gatewayProfileId && src.gatewayProfileId) target.gatewayProfileId = src.gatewayProfileId;
+    if (!target.gatewaySimPhone && src.gatewaySimPhone) target.gatewaySimPhone = src.gatewaySimPhone;
+    if (!target.gatewaySimOperator && src.gatewaySimOperator) target.gatewaySimOperator = src.gatewaySimOperator;
+    if (!target.messageId && src.messageId) target.messageId = src.messageId;
+  };
+
+  sorted.forEach((rawItem) => {
+    if (!rawItem || typeof rawItem !== "object") return;
+    const item = { ...rawItem };
+    const dir = item.direction === "out" ? "out" : "in";
+    const entryId = String(item.messageId || item.id || "").trim();
+    const idKey = entryId ? `${dir}|id|${entryId}` : "";
+    const contentKey = `${dir}|${normalizePhoneLast10(item.phone)}|${toSec(item.timestamp)}|${String(item.text || "").trim()}`;
+
+    const existing = (idKey && byIdKey.get(idKey)) || byContentKey.get(contentKey);
+    if (existing) {
+      mergeMeta(existing, item);
+      if (idKey && !byIdKey.has(idKey)) byIdKey.set(idKey, existing);
+      if (!byContentKey.has(contentKey)) byContentKey.set(contentKey, existing);
+      return;
+    }
+
+    result.push(item);
+    if (idKey) byIdKey.set(idKey, item);
+    byContentKey.set(contentKey, item);
+  });
+
+  return result.slice(0, 500);
 }
 
 function loadGatewaySettings() {
@@ -191,12 +284,18 @@ function loadGatewaySettings() {
     const activeProfileId = profiles.some((p) => p.id === parsed.activeProfileId)
       ? parsed.activeProfileId
       : profiles[0].id;
-    return {
+    const rawHistory = Array.isArray(parsed.history) ? parsed.history.slice(0, 500) : [];
+    const dedupedHistory = deduplicateGatewayHistory(rawHistory);
+    const nextState = {
       activeProfileId,
       profiles,
       recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
-      history: Array.isArray(parsed.history) ? parsed.history.slice(0, 500) : [],
+      history: dedupedHistory,
     };
+    if (dedupedHistory.length !== rawHistory.length) {
+      safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify(nextState));
+    }
+    return nextState;
   } catch {
     return fallback;
   }
@@ -346,9 +445,6 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
     if (item.direction !== entry.direction) return false;
     const itemId = String(item.messageId || item.id || "").trim();
     if (entryId && itemId && entryId === itemId) {
-      if (item.gatewayProfileId && entry.gatewayProfileId && item.gatewayProfileId !== entry.gatewayProfileId) {
-        return false;
-      }
       return true;
     }
     return normalizePhoneLast10(item.phone) === entryLast10
@@ -368,6 +464,10 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
     }
     if (!existing.gatewaySimPhone && entry.gatewaySimPhone) {
       existing.gatewaySimPhone = entry.gatewaySimPhone;
+      updated = true;
+    }
+    if (!existing.gatewaySimOperator && entry.gatewaySimOperator) {
+      existing.gatewaySimOperator = entry.gatewaySimOperator;
       updated = true;
     }
     if (!existing.messageId && entry.messageId) {
@@ -1166,9 +1266,27 @@ function getPhoneReplyHintMap(history = []) {
   return hints;
 }
 
+function getProfileOperatorInfo(profile, simPhone = "", explicitOp = "") {
+  const phonesList = profile?.simPhones?.length
+    ? profile.simPhones
+    : (profile?.simPhone ? [{ phone: profile.simPhone, operator: "auto" }] : []);
+  const targetLast10 = simPhone ? normalizePhoneLast10(simPhone) : "";
+  const matchedEntry = targetLast10
+    ? phonesList.find((sp) => normalizePhoneLast10(typeof sp === "string" ? sp : sp?.phone) === targetLast10)
+    : (phonesList.length === 1 ? phonesList[0] : null);
+  const resolvedPhone = (typeof matchedEntry === "string" ? matchedEntry : matchedEntry?.phone) || simPhone || "";
+  const resolvedExplicit = explicitOp
+    || (typeof matchedEntry === "object" ? matchedEntry?.operator : "")
+    || "auto";
+  const operator = resolveSimOperator(resolvedPhone, resolvedExplicit);
+  return {
+    operator,
+    operatorLabel: SIM_OPERATOR_LABELS[operator] || "",
+  };
+}
+
 function getGatewayVisualInfo(item) {
   const profiles = state.gateway?.profiles || [];
-  if (profiles.length < 2) return null;
   let idx = -1;
   if (item.gatewayProfileId) {
     idx = profiles.findIndex((p) => p.id === item.gatewayProfileId);
@@ -1177,10 +1295,20 @@ function getGatewayVisualInfo(item) {
     idx = profiles.findIndex((p) => p.name === item.gatewayName);
   }
   if (idx < 0) return null;
+  const profile = profiles[idx];
   const colorIdx = idx % 4;
+  const { operator, operatorLabel } = getProfileOperatorInfo(
+    profile,
+    item.gatewaySimPhone || "",
+    item.gatewaySimOperator || "",
+  );
+  const badgeClass = operator !== "default" ? `op-${operator}` : `gw-color-${colorIdx}`;
   return {
-    name: profiles[idx].name || item.gatewayName,
+    name: profile.name || item.gatewayName,
     colorIdx,
+    operator,
+    operatorLabel,
+    badgeClass,
   };
 }
 
@@ -1201,10 +1329,19 @@ function renderHistoryView(panel, query = "") {
   const deliveredNoReplyCount = allGroups.filter((g) => getGroupLatestOutState(g) === "delivered_no_reply").length;
 
   const profiles = state.gateway?.profiles || [];
+  if (
+    state.historyGatewayFilter
+    && state.historyGatewayFilter !== "all"
+    && !profiles.some((p) => p.id === state.historyGatewayFilter)
+  ) {
+    state.historyGatewayFilter = "all";
+  }
+
   const groupMatchesGateway = (group, gwId) => {
     if (!gwId || gwId === "all") return true;
+    const targetName = profiles.find((p) => p.id === gwId)?.name;
     return group.items.some((item) => item.gatewayProfileId === gwId || (
-      !item.gatewayProfileId && profiles.find((p) => p.id === gwId)?.name === item.gatewayName
+      !item.gatewayProfileId && targetName && targetName === item.gatewayName
     ));
   };
 
@@ -1229,7 +1366,13 @@ function renderHistoryView(panel, query = "") {
       ${profiles.map((p, idx) => {
         const cnt = groupsByStatus.filter((g) => groupMatchesGateway(g, p.id)).length;
         const colorIdx = idx % 4;
-        return `<button type="button" class="button button-secondary history-gw-filter-btn gw-color-${colorIdx} ${state.historyGatewayFilter === p.id ? "active" : ""}" data-action="history-gw-filter" data-gw-id="${escapeHtml(p.id)}">📱 ${escapeHtml(p.name)} (${cnt})</button>`;
+        const firstSim = p.simPhones?.[0];
+        const firstSimPhone = typeof firstSim === "string" ? firstSim : (firstSim?.phone || p.simPhone || "");
+        const firstSimOp = typeof firstSim === "object" ? firstSim?.operator : "auto";
+        const op = resolveSimOperator(firstSimPhone, firstSimOp);
+        const opClass = op !== "default" ? `op-${op}` : `gw-color-${colorIdx}`;
+        const opSuffix = SIM_OPERATOR_LABELS[op] ? ` · ${SIM_OPERATOR_LABELS[op]}` : "";
+        return `<button type="button" class="button button-secondary history-gw-filter-btn ${opClass} ${state.historyGatewayFilter === p.id ? "active" : ""}" data-action="history-gw-filter" data-gw-id="${escapeHtml(p.id)}">📱 ${escapeHtml(p.name)}${escapeHtml(opSuffix)} (${cnt})</button>`;
       }).join("")}
     </div>`
     : "";
@@ -1253,12 +1396,18 @@ function renderHistoryView(panel, query = "") {
       const gwMap = new Map();
       group.items.forEach((item) => {
         const gwInfo = getGatewayVisualInfo(item);
-        if (gwInfo && !gwMap.has(gwInfo.name)) gwMap.set(gwInfo.name, gwInfo);
+        if (!gwInfo) return;
+        const key = `${gwInfo.name}|${gwInfo.operator}`;
+        if (!gwMap.has(key)) gwMap.set(key, gwInfo);
       });
       const groupGateways = [...gwMap.values()];
-      const cardGwClass = groupGateways.length ? ` history-msg-gw-${groupGateways[0].colorIdx}` : "";
+      const cardGwClass = groupGateways.length
+        ? (groupGateways[0].operator !== "default"
+          ? ` history-msg-op-${groupGateways[0].operator}`
+          : ` history-msg-gw-${groupGateways[0].colorIdx}`)
+        : "";
       const groupGwBadgesHtml = groupGateways
-        .map((gw) => `<span class="gw-badge gw-color-${gw.colorIdx}">📱 ${escapeHtml(gw.name)}</span>`)
+        .map((gw) => `<span class="gw-badge ${gw.badgeClass}">📱 ${escapeHtml(gw.name)}${gw.operatorLabel ? ` · ${escapeHtml(gw.operatorLabel)}` : ""}</span>`)
         .join("");
 
       const latestOut = group.items.find((item) => item.direction === "out");
@@ -1292,9 +1441,13 @@ function renderHistoryView(panel, query = "") {
               ? `<span class="reply-badge ${info.badgeClass}">${escapeHtml(info.replyBadge)}</span>`
               : "";
             const gwVisual = getGatewayVisualInfo(item);
-            const gwClass = gwVisual ? ` history-msg-gw-${gwVisual.colorIdx}` : "";
+            const gwClass = gwVisual
+              ? (gwVisual.operator !== "default"
+                ? ` history-msg-op-${gwVisual.operator}`
+                : ` history-msg-gw-${gwVisual.colorIdx}`)
+              : "";
             const gwBadgeHtml = gwVisual
-              ? `<span class="gw-badge gw-color-${gwVisual.colorIdx}">📱 ${escapeHtml(gwVisual.name)}</span>`
+              ? `<span class="gw-badge ${gwVisual.badgeClass}">📱 ${escapeHtml(gwVisual.name)}${gwVisual.operatorLabel ? ` · ${escapeHtml(gwVisual.operatorLabel)}` : ""}</span>`
               : "";
             return `<article class="ctor-history-item ${dirClass}${errClass}${gwClass}">
               <div class="ctor-history-meta">
@@ -1375,18 +1528,23 @@ function normalizeInboxPayload(payload) {
   const rawList = Array.isArray(payload)
     ? payload
     : (Array.isArray(payload?.messages) ? payload.messages : []);
-  const mapped = rawList.map((item, idx) => ({
-    id: String(item?.messageId || item?.id || `${item?.from || ""}_${item?.receivedAt || idx}`),
-    messageId: item?.messageId ? String(item.messageId) : "",
-    from: String(item?.from || ""),
-    text: String(item?.text || ""),
-    receivedAt: item?.receivedAt || "",
-    simNumber: item?.simNumber ?? "",
-    to: String(item?.to || item?.recipient || item?.sim || item?.phone_to || ""),
-    login: String(item?.login || item?.username || ""),
-    gatewayId: String(item?.gatewayId || item?.deviceId || ""),
-    gatewayName: String(item?.gatewayName || item?.deviceName || ""),
-  }));
+  const mapped = rawList.map((item, idx) => {
+    const rawSimNumber = String(item?.simNumber ?? "");
+    const simAsPhone = rawSimNumber.replace(/\D/g, "").length >= 7 ? rawSimNumber : "";
+    return {
+      id: String(item?.messageId || item?.id || `${item?.from || ""}_${item?.receivedAt || idx}`),
+      messageId: item?.messageId ? String(item.messageId) : "",
+      from: String(item?.from || ""),
+      text: String(item?.text || ""),
+      receivedAt: item?.receivedAt || "",
+      simNumber: item?.simNumber ?? "",
+      to: String(item?.to || item?.recipient || item?.phone_to || item?.sim_phone || item?.sim || simAsPhone || ""),
+      login: String(item?.login || item?.username || ""),
+      deviceId: String(item?.deviceId || item?.device_id || ""),
+      gatewayId: String(item?.gatewayId || item?.deviceId || item?.device_id || ""),
+      gatewayName: String(item?.gatewayName || item?.deviceName || ""),
+    };
+  });
   return deduplicateInboxMessages(mapped);
 }
 
@@ -1564,6 +1722,9 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
     safeStorageSet("tracker-hub-sim", normalizedPhone);
     if ($("#ctor-sim-input")) $("#ctor-sim-input").value = normalizedPhone;
     addRecentPhone(normalizedPhone);
+    const firstSim = profile.simPhones?.[0];
+    const firstSimPhone = typeof firstSim === "string" ? firstSim : (firstSim?.phone || profile.simPhone || "");
+    const firstSimOp = resolveSimOperator(firstSimPhone, typeof firstSim === "object" ? firstSim?.operator : "auto");
     appendGatewayHistory({
       id: sentMeta?.id ? `out_${sentMeta.id}` : `out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       messageId: sentMeta?.id ? String(sentMeta.id) : "",
@@ -1575,7 +1736,8 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       status: sentMeta?.state ? String(sentMeta.state) : `Отправлено (HTTP ${response.status})`,
       gatewayName: profile.name,
       gatewayProfileId: profile.id,
-      gatewaySimPhone: profile.simPhones?.[0] || profile.simPhone || "",
+      gatewaySimPhone: firstSimPhone,
+      gatewaySimOperator: firstSimOp !== "default" ? firstSimOp : "",
     });
     state.gatewaySending = false;
     toast(`SMS отправлено (${profile.name}, SIM ${chosenSim}) на ${normalizedPhone}.`);
@@ -1608,8 +1770,6 @@ async function syncHistoryFromGateways() {
 
   try {
     const fetchedInboxAll = [];
-    const distinctUsernames = new Set(profiles.map((p) => p.username).filter(Boolean));
-    const hasDistinctLogins = distinctUsernames.size >= 2;
 
     for (const profile of profiles) {
       const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
@@ -1625,10 +1785,7 @@ async function syncHistoryFromGateways() {
         if (response.status === 404) continue;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
-        const messages = normalizeInboxPayload(data).map((msg) => ({
-          ...msg,
-          _polledProfile: profile,
-        }));
+        const messages = normalizeInboxPayload(data);
         fetchedInboxAll.push(...messages);
         hadInboxSuccess = true;
       } catch (err) {
@@ -1637,42 +1794,44 @@ async function syncHistoryFromGateways() {
     }
 
     fetchedInboxAll.forEach((msg) => {
-      const toLast10 = normalizePhoneLast10(msg.to);
-      let matchedSimFromProfile = "";
+      const toDigits = normalizePhoneDigits(msg.to);
+      const toLast10 = toDigits.length >= 7 ? normalizePhoneLast10(msg.to) : "";
+      let matchedSimEntry = null;
       const bySimPhone = toLast10
         ? profiles.find((p) => {
-          const phonesList = p.simPhones?.length ? p.simPhones : (p.simPhone ? [p.simPhone] : []);
-          const hit = phonesList.find((sp) => normalizePhoneLast10(sp) === toLast10);
+          const phonesList = p.simPhones?.length ? p.simPhones : (p.simPhone ? [{ phone: p.simPhone, operator: "auto" }] : []);
+          const hit = phonesList.find((sp) => {
+            const spPhone = typeof sp === "string" ? sp : (sp?.phone || "");
+            return normalizePhoneLast10(spPhone) === toLast10;
+          });
           if (hit) {
-            matchedSimFromProfile = hit;
+            matchedSimEntry = typeof hit === "string" ? { phone: hit, operator: "auto" } : hit;
             return true;
           }
           return false;
         })
         : null;
-      const byServerIdentity = profiles.find((p) => (
-        (msg.login && p.username === msg.login)
-        || (msg.gatewayId && p.id === msg.gatewayId)
-        || (msg.gatewayName && p.name === msg.gatewayName)
-      )) || null;
-      const msgLast10 = normalizePhoneLast10(msg.from);
-      const matchingOut = (state.gateway?.history || []).find(
-        (h) => h.direction === "out" && normalizePhoneLast10(h.phone) === msgLast10 && (h.gatewayProfileId || h.gatewayName),
-      );
-      const matchedProfile = bySimPhone
-        || byServerIdentity
-        || (matchingOut ? profiles.find((p) => p.id === matchingOut.gatewayProfileId || p.name === matchingOut.gatewayName) : null)
-        || (hasDistinctLogins ? msg._polledProfile : null)
-        || (profiles.length === 1 ? msg._polledProfile : null);
 
-      const resolvedProfileId = matchedProfile?.id || msg.gatewayId || matchingOut?.gatewayProfileId || "";
-      const resolvedGatewayName = matchedProfile?.name || msg.gatewayName || matchingOut?.gatewayName || "";
-      const resolvedSimPhone = matchedSimFromProfile
-        || (msg.to && toLast10 ? (normalizePhoneForSend(msg.to) || msg.to) : "")
-        || matchedProfile?.simPhones?.[0]
-        || matchedProfile?.simPhone
-        || matchingOut?.gatewaySimPhone
-        || "";
+      const srvDeviceId = String(msg.deviceId || msg.gatewayId || "").trim();
+      const srvLogin = String(msg.login || "").trim();
+      const srvGatewayName = String(msg.gatewayName || "").trim();
+      const byServerIdentity = (srvDeviceId || srvLogin || srvGatewayName)
+        ? (profiles.find((p) => (
+          (srvDeviceId && p.id === srvDeviceId)
+          || (srvLogin && p.username === srvLogin)
+          || (srvGatewayName && p.name === srvGatewayName)
+        )) || null)
+        : null;
+
+      const matchedProfile = bySimPhone || byServerIdentity || null;
+      const resolvedProfileId = matchedProfile?.id || "";
+      const resolvedGatewayName = matchedProfile?.name || "";
+      const resolvedSimPhone = matchedSimEntry?.phone
+        || (toLast10 ? (normalizePhoneForSend(msg.to) || msg.to) : "");
+      const resolvedSimOp = resolveSimOperator(
+        resolvedSimPhone,
+        matchedSimEntry?.operator || "auto",
+      );
 
       const inserted = appendGatewayHistory({
         id: msg.id,
@@ -1686,6 +1845,7 @@ async function syncHistoryFromGateways() {
         gatewayName: resolvedGatewayName,
         gatewayProfileId: resolvedProfileId,
         gatewaySimPhone: resolvedSimPhone,
+        gatewaySimOperator: resolvedSimOp !== "default" ? resolvedSimOp : "",
       }, { persist: false });
       if (inserted) addedCount += 1;
     });
@@ -1778,6 +1938,18 @@ async function syncHistoryFromGateways() {
       renderHistoryView($("#view-panel"), $("#search")?.value.trim() || "");
     }
   }
+}
+
+function renderCtorGatewaySimHintsHtml(profile) {
+  const phones = normalizeProfileSimPhones(profile || {});
+  if (!phones.length) return "";
+  const badges = phones.map((entry) => {
+    const op = resolveSimOperator(entry.phone, entry.operator);
+    const label = SIM_OPERATOR_LABELS[op] || "SIM";
+    const opClass = op !== "default" ? `op-${op}` : "gw-color-0";
+    return `<span class="gw-badge ${opClass}">${escapeHtml(label)} · ${escapeHtml(entry.phone)}</span>`;
+  }).join("");
+  return `<div class="ctor-gateway-sim-hints" aria-label="SIM-карты выбранного шлюза">${badges}</div>`;
 }
 
 function renderConstructor(panel, models, activeModel, commands) {
@@ -1944,6 +2116,7 @@ function renderConstructor(panel, models, activeModel, commands) {
               </select>
             </label>
           </div>
+          <div id="ctor-gateway-sim-hints-host">${renderCtorGatewaySimHintsHtml(activeGateway)}</div>
         </div>
       </div>
       <div class="ctor-actions">
@@ -2042,6 +2215,9 @@ function renderConstructor(panel, models, activeModel, commands) {
     const chosen = getActiveGatewayProfile();
     state.ctorSimSlot = chosen.simNumber;
     if ($("#ctor-gateway-sim")) $("#ctor-gateway-sim").value = String(chosen.simNumber);
+    if ($("#ctor-gateway-sim-hints-host")) {
+      $("#ctor-gateway-sim-hints-host").innerHTML = renderCtorGatewaySimHintsHtml(chosen);
+    }
     saveGatewaySettings();
   });
 
@@ -3239,10 +3415,19 @@ document.addEventListener("click", (event) => {
 
 let editingGatewayProfileId = "";
 
-function createGatewaySimPhoneRow(value = "") {
+function createGatewaySimPhoneRow(item = "") {
+  const phoneVal = typeof item === "string" ? item : (item?.phone || "");
+  const opVal = normalizeSimOperatorValue(typeof item === "object" && item !== null ? item.operator : "auto");
   const row = document.createElement("div");
   row.className = "gateway-sim-phone-row";
-  row.innerHTML = `<input type="tel" inputmode="tel" class="gateway-sim-phone-item" maxlength="32" value="${escapeHtml(value)}" placeholder="+79001234567">
+  row.innerHTML = `<input type="tel" inputmode="tel" class="gateway-sim-phone-item" maxlength="32" value="${escapeHtml(phoneVal)}" placeholder="+79001234567">
+    <select class="gateway-sim-operator-item" aria-label="Оператор SIM">
+      <option value="auto" ${opVal === "auto" ? "selected" : ""}>Оператор (авто)</option>
+      <option value="megafon" ${opVal === "megafon" ? "selected" : ""}>МегаФон</option>
+      <option value="beeline" ${opVal === "beeline" ? "selected" : ""}>Билайн</option>
+      <option value="yota" ${opVal === "yota" ? "selected" : ""}>Yota</option>
+      <option value="mts" ${opVal === "mts" ? "selected" : ""}>МТС</option>
+    </select>
     <button type="button" class="icon-button remove-sim-phone-btn" title="Удалить номер" aria-label="Удалить номер">×</button>`;
   return row;
 }
@@ -3251,8 +3436,8 @@ function renderGatewaySimPhonesList(phones = []) {
   const listEl = $("#gateway-sim-phones-list");
   if (!listEl) return;
   listEl.innerHTML = "";
-  const items = Array.isArray(phones) && phones.length ? phones : [""];
-  items.forEach((phone) => listEl.appendChild(createGatewaySimPhoneRow(phone)));
+  const items = Array.isArray(phones) && phones.length ? phones : [{ phone: "", operator: "auto" }];
+  items.forEach((entry) => listEl.appendChild(createGatewaySimPhoneRow(entry)));
 }
 
 function fillGatewayFormProfile(profileId) {
@@ -3397,6 +3582,8 @@ if (gatewaySimPhonesList) {
     if (!row) return;
     if (gatewaySimPhonesList.querySelectorAll(".gateway-sim-phone-row").length <= 1) {
       const input = row.querySelector(".gateway-sim-phone-item");
+      const select = row.querySelector(".gateway-sim-operator-item");
+      if (select) select.value = "auto";
       if (input) {
         input.value = "";
         input.focus();
@@ -3413,7 +3600,10 @@ if (smsGatewayForm) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(smsGatewayForm));
     const profileName = String(data.profileName || "").trim() || "Телефон";
-    const rawSimPhones = $$(".gateway-sim-phone-item", smsGatewayForm).map((input) => input.value);
+    const rawSimPhones = $$(".gateway-sim-phone-row", smsGatewayForm).map((row) => ({
+      phone: row.querySelector(".gateway-sim-phone-item")?.value || "",
+      operator: row.querySelector(".gateway-sim-operator-item")?.value || "auto",
+    }));
     const simPhones = normalizeProfileSimPhones({ simPhones: rawSimPhones });
     const proxyUrl = String(data.proxyUrl || "").trim().replace(/\/+$/, "");
     const username = String(data.username || "").trim();
