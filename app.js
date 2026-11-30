@@ -1764,10 +1764,66 @@ function populateBrandSelect(selectedBrand = "") {
   return findBrandEntry(select.value);
 }
 
+function getMergedDialogModels(brandEntry, selectedBrand = "") {
+  const brandName = (brandEntry?.brand || selectedBrand || "").trim();
+  if (!brandName) return [];
+  const deleted = loadDeletedModels();
+  const catalogModels = Array.isArray(brandEntry?.models) ? brandEntry.models : [];
+  const findCatalogMatch = (label) => {
+    const target = normalizeName(label);
+    return catalogModels.find((item) => normalizeName(item.model) === target) || null;
+  };
+
+  const merged = [];
+  const seen = new Set();
+
+  state.devices
+    .filter((d) => normalizeName(d.brand) === normalizeName(brandName) && !deleted.has(modelDeletedKey(d.brand, d.model)))
+    .forEach((d) => {
+      expandModelName(d.brand, d.model).forEach((label) => {
+        const norm = normalizeName(label);
+        if (!norm || seen.has(norm) || deleted.has(modelDeletedKey(brandName, label))) return;
+        seen.add(norm);
+        const cat = findCatalogMatch(label);
+        merged.push({
+          model: label,
+          device_type: cat?.device_type || d.device_type || "tracker",
+          wialon_port: cat?.wialon_port || d.wialon_port || "",
+          galaktika_port: cat?.galaktika_port || d.galaktika_port || "",
+          trackring_port: cat?.trackring_port || d.trackring_port || "",
+        });
+      });
+    });
+
+  catalogModels.forEach((catModel) => {
+    expandModelName(brandName, catModel.model).forEach((label) => {
+      const norm = normalizeName(label);
+      if (!norm || seen.has(norm) || deleted.has(modelDeletedKey(brandName, label))) return;
+      if (norm === normalizeName(brandName)) return;
+      const isGenericPrefix = merged.some((m) => m.model.toLowerCase().startsWith(`${label.toLowerCase()} `));
+      if (isGenericPrefix) return;
+      seen.add(norm);
+      merged.push({
+        model: label,
+        device_type: catModel.device_type || "tracker",
+        wialon_port: catModel.wialon_port || "",
+        galaktika_port: catModel.galaktika_port || "",
+        trackring_port: catModel.trackring_port || "",
+      });
+    });
+  });
+
+  return merged;
+}
+
 function populateModelSelect(brandEntry, selectedModel = "") {
   const select = $("#device-model-select");
   const custom = $("#device-model-custom");
-  const models = brandEntry?.models || [];
+  const brandSelect = $("#device-brand-select");
+  const selectedBrand = brandSelect && brandSelect.value !== CUSTOM_OPTION
+    ? brandSelect.value
+    : ($("#device-brand-custom")?.value || "");
+  const models = getMergedDialogModels(brandEntry, selectedBrand);
   const options = models.map(
     (item) => `<option value="${escapeHtml(item.model)}">${escapeHtml(item.model)}</option>`,
   );
@@ -2045,8 +2101,14 @@ $("#device-form").addEventListener("submit", (event) => {
     toast("Такое устройство уже есть в базе.", true);
     return;
   }
+  const existing = id ? state.devices.find((device) => device.id === Number(id)) : null;
+  if (existing && normalizeName(existing.model) !== normalizeName(data.model)) {
+    markModelDeleted(existing.brand, existing.model);
+  }
   unmarkModelDeleted(data.brand, data.model);
   addOrUpdateDevice(data, id || null);
+  state.catalogTree = convertPortsCatalog(state.portsCatalog, state.devices).brands;
+  renderHeader();
   $("#device-dialog").close();
   toast(id ? "Устройство обновлено." : "Устройство добавлено.");
   render();
