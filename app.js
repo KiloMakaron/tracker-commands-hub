@@ -353,10 +353,24 @@ function persistDatabase(dirty = true) {
   return saved;
 }
 
+function applyDefaultDevicePasswords(devices = []) {
+  devices.forEach((device) => {
+    if (normalizeName(device?.brand) === "teltonika") {
+      if (device.wialon_pass === undefined || device.wialon_pass === null || device.wialon_pass === "") {
+        device.wialon_pass = "0 0";
+      }
+      if (device.galaktika_pass === undefined || device.galaktika_pass === null || device.galaktika_pass === "") {
+        device.galaktika_pass = "  ";
+      }
+    }
+  });
+  return devices;
+}
+
 function setDatabase(database, portsCatalog = state.portsCatalog) {
   const normalized = normalizeDatabase(database);
   state.databaseVersion = normalized.version;
-  state.devices = normalized.devices;
+  state.devices = applyDefaultDevicePasswords(normalized.devices);
   state.commands = normalized.commands;
   state.presets = normalized.presets;
   state.portsCatalog = portsCatalog;
@@ -488,9 +502,9 @@ function addOrUpdateDevice(device, id = null) {
     wialon_port: device.wialon_port || "",
     galaktika_port: device.galaktika_port || "",
     trackring_port: device.trackring_port || "",
-    wialon_pass: String(device.wialon_pass || "").trim(),
-    galaktika_pass: String(device.galaktika_pass || "").trim(),
-    trackring_pass: String(device.trackring_pass || "").trim(),
+    wialon_pass: String(device.wialon_pass ?? ""),
+    galaktika_pass: String(device.galaktika_pass ?? ""),
+    trackring_pass: String(device.trackring_pass ?? ""),
   };
   const index = state.devices.findIndex((entry) => entry.id === deviceId);
   if (index >= 0) state.devices[index] = normalized;
@@ -643,9 +657,25 @@ function resolvePortForDevice(preset, device) {
 
 function resolveDeviceServerPassword(device, preset) {
   const presetName = (preset?.name || "").toLowerCase();
-  if (presetName.includes("trackring") && device?.trackring_pass) return device.trackring_pass;
-  if ((presetName.includes("галактик") || presetName.includes("galaktika")) && device?.galaktika_pass) return device.galaktika_pass;
-  if (presetName.includes("wialon") && device?.wialon_pass) return device.wialon_pass;
+  const isTeltonika = normalizeName(device?.brand || state.selectedBrand) === "teltonika";
+  if (presetName.includes("trackring")) {
+    if (device?.trackring_pass !== undefined && device?.trackring_pass !== null && device.trackring_pass !== "") {
+      return String(device.trackring_pass);
+    }
+    return "";
+  }
+  if (presetName.includes("галактик") || presetName.includes("galaktika")) {
+    if (device?.galaktika_pass !== undefined && device?.galaktika_pass !== null && device.galaktika_pass !== "") {
+      return String(device.galaktika_pass);
+    }
+    return isTeltonika ? "  " : "";
+  }
+  if (presetName.includes("wialon")) {
+    if (device?.wialon_pass !== undefined && device?.wialon_pass !== null && device.wialon_pass !== "") {
+      return String(device.wialon_pass);
+    }
+    return isTeltonika ? "0 0" : "";
+  }
   return "";
 }
 
@@ -729,6 +759,7 @@ function getModelsForBrand(brand, constructorOnly = true) {
       const catMatch = findCatalogModel(label);
       models.push({
         key: expanded.length > 1 ? `db:${d.id}:${norm}` : `db:${d.id}`,
+        brand: d.brand,
         label,
         dbDeviceId: d.id,
         device_type: catMatch?.device_type || d.device_type,
@@ -755,6 +786,7 @@ function getModelsForBrand(brand, constructorOnly = true) {
     seenNormalized.add(norm);
     models.push({
       key: `cat:${brand}|${label}`,
+      brand,
       label,
       dbDeviceId: baseDevice.id,
       device_type: catMatchOrBase(catModel.device_type, baseDevice.device_type),

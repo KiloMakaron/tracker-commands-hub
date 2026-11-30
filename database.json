@@ -155,7 +155,9 @@
       "wialon_port": "21328",
       "galaktika_port": "5200",
       "trackring_port": "9114",
-      "in_constructor": true
+      "in_constructor": true,
+      "wialon_pass": "0 0",
+      "galaktika_pass": "  "
     },
     {
       "id": 443,
