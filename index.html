@@ -64,10 +64,6 @@
       <label>Устройство<select name="device_id" required></select></label>
       <label>Название<input name="title" required maxlength="240" placeholder="Например, настройка APN"></label>
       <label>Шаблон команды<textarea name="template" required rows="3" placeholder="Вставьте команду; переменные указываются как {ip}, {port}, {pass}"></textarea></label>
-      <div class="form-row">
-        <label>Транспорт<select name="transport"><option>SMS</option><option>GPRS</option><option>USB</option></select></label>
-        <label>Теги<input name="tags" placeholder="сеть, настройка"></label>
-      </div>
       <label>Описание<textarea name="description" rows="2"></textarea></label>
       <label class="checkbox-field">
         <input id="command-in-constructor" name="in_constructor" type="checkbox" checked>

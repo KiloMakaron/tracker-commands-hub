@@ -314,6 +314,15 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
   return true;
 }
 
+function normalizeCommandSortOrders(commands = []) {
+  return commands
+    .map((cmd, idx) => ({
+      ...cmd,
+      sort_order: typeof cmd?.sort_order === "number" && Number.isFinite(cmd.sort_order) ? cmd.sort_order : idx,
+    }))
+    .sort((a, b) => a.sort_order - b.sort_order);
+}
+
 function normalizeDatabase(database) {
   if (!database || !Array.isArray(database.devices) || !Array.isArray(database.commands) || !Array.isArray(database.presets)) {
     throw new Error("Файл базы должен содержать массивы devices, commands и presets.");
@@ -321,7 +330,7 @@ function normalizeDatabase(database) {
   return {
     version: Number(database.version) || 1,
     devices: database.devices,
-    commands: database.commands,
+    commands: normalizeCommandSortOrders(database.commands),
     presets: database.presets.map((preset) => ({
       ...preset,
       variables: preset.variables && typeof preset.variables === "object" && !Array.isArray(preset.variables)
@@ -332,11 +341,14 @@ function normalizeDatabase(database) {
 }
 
 function persistDatabase(dirty = true) {
+  const sortedCommands = [...(state.commands || [])].sort(
+    (a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0),
+  );
   const saved = safeStorageSet(STORAGE_KEY, JSON.stringify({
     database: {
       version: state.databaseVersion,
       devices: state.devices,
-      commands: state.commands,
+      commands: sortedCommands,
       presets: state.presets,
     },
     portsCatalog: state.portsCatalog,
@@ -471,9 +483,11 @@ function getLocalCommands({ status = "active", brand = "", deviceId = null, quer
         brand: device?.brand || "",
         model: device?.model || "",
         device_type: device?.device_type || "tracker",
+        device_in_constructor: Boolean(device?.in_constructor),
         default_password: device?.default_password || "",
       };
-    });
+    })
+    .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0));
 }
 
 function nextId(items) {
@@ -482,18 +496,24 @@ function nextId(items) {
 
 function addOrUpdateCommand(command, id = null) {
   const commandId = id ? Number(id) : nextId(state.commands);
+  const existing = id ? state.commands.find((entry) => entry.id === commandId) : null;
+  const maxOrder = state.commands.reduce((max, item) => Math.max(max, Number(item.sort_order) || 0), -1);
   const normalized = {
     ...command,
     id: commandId,
     device_id: Number(command.device_id),
-    created_at: id
-      ? state.commands.find((entry) => entry.id === commandId)?.created_at || new Date().toISOString()
-      : new Date().toISOString(),
+    transport: command.transport || existing?.transport || "SMS",
+    tags: command.tags ?? existing?.tags ?? "",
+    sort_order: typeof command.sort_order === "number" && Number.isFinite(command.sort_order)
+      ? command.sort_order
+      : (existing && typeof existing.sort_order === "number" ? existing.sort_order : maxOrder + 1),
+    created_at: existing?.created_at || new Date().toISOString(),
     status: command.status || "active",
   };
   const index = state.commands.findIndex((entry) => entry.id === commandId);
   if (index >= 0) state.commands[index] = normalized;
   else state.commands.push(normalized);
+  state.commands.sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0));
   persistDatabase();
   return normalized;
 }
@@ -1890,21 +1910,67 @@ function renderSearchResults(panel, query, commands) {
       </button>`).join("")}</div>`;
 }
 
-function renderCommandsDirectory(panel, commands) {
-  const brands = getBrandsList();
-  const filtered = commands.filter((c) => {
-    if (state.commandsBrandFilter && c.brand !== state.commandsBrandFilter) return false;
-    if (state.commandsConstructorFilter === "in" && !c.in_constructor) return false;
-    if (state.commandsConstructorFilter === "out" && c.in_constructor) return false;
-    return true;
+function reorderCommandsSubset(orderedIds) {
+  const targetIds = orderedIds.map(Number);
+  const slots = targetIds
+    .map((cmdId) => state.commands.find((c) => c.id === cmdId))
+    .filter(Boolean)
+    .map((c) => Number(c.sort_order) || 0)
+    .sort((a, b) => a - b);
+
+  targetIds.forEach((cmdId, idx) => {
+    const target = state.commands.find((c) => c.id === cmdId);
+    if (target && idx < slots.length) {
+      target.sort_order = slots[idx];
+    }
   });
+
+  state.commands.sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0));
+  persistDatabase();
+}
+
+function renderCommandsDirectory(panel, commands) {
+  const ctorBrandsList = getBrandsList(true);
+  const ctorBrandsSet = new Set(ctorBrandsList);
+  const allKnownBrands = new Set([
+    ...getBrandsList(false),
+    ...(state.catalogTree || []).map((entry) => entry.brand).filter(Boolean),
+  ]);
+  const otherBrandsList = [...allKnownBrands]
+    .filter((b) => !ctorBrandsSet.has(b))
+    .sort((a, b) => a.localeCompare(b, "ru"));
+
+  const filtered = commands
+    .filter((c) => {
+      if (state.commandsBrandFilter && c.brand !== state.commandsBrandFilter) return false;
+      if (state.commandsConstructorFilter === "in" && !c.in_constructor) return false;
+      if (state.commandsConstructorFilter === "out" && c.in_constructor) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const aCtor = a.device_in_constructor ? 1 : 0;
+      const bCtor = b.device_in_constructor ? 1 : 0;
+      if (aCtor !== bCtor) return bCtor - aCtor;
+      const brandCmp = String(a.brand || "").localeCompare(String(b.brand || ""), "ru");
+      if (brandCmp !== 0) return brandCmp;
+      const modelCmp = String(a.model || "").localeCompare(String(b.model || ""), "ru");
+      if (modelCmp !== 0) return modelCmp;
+      return (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
+    });
+
+  const filteredIds = filtered.map((c) => c.id);
 
   panel.innerHTML = `<div class="commands-toolbar">
       <div class="commands-toolbar-left">
         <h2>Справочник команд</h2>
         <select id="commands-brand-filter" aria-label="Фильтр по бренду">
           <option value="">Все бренды (${commands.length})</option>
-          ${brands.map((b) => `<option value="${escapeHtml(b)}" ${b === state.commandsBrandFilter ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+          ${ctorBrandsList.length ? `<optgroup label="В конструкторе">
+            ${ctorBrandsList.map((b) => `<option value="${escapeHtml(b)}" ${b === state.commandsBrandFilter ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+          </optgroup>` : ""}
+          ${otherBrandsList.length ? `<optgroup label="Остальные в базе">
+            ${otherBrandsList.map((b) => `<option value="${escapeHtml(b)}" ${b === state.commandsBrandFilter ? "selected" : ""}>${escapeHtml(b)}</option>`).join("")}
+          </optgroup>` : ""}
         </select>
         <select id="commands-constructor-filter" aria-label="Фильтр по отображению в конструкторе">
           <option value="all" ${state.commandsConstructorFilter === "all" ? "selected" : ""}>Все</option>
@@ -1915,15 +1981,19 @@ function renderCommandsDirectory(panel, commands) {
       <button class="button button-primary" data-action="new-command">＋ Добавить команду</button>
     </div>
     ${filtered.length
-      ? `<div class="data-list">${filtered.map((cmd) => `<article class="data-row">
+      ? `<div class="data-list" id="commands-data-list">${filtered.map((cmd, idx) => `<article class="data-row cmd-row" draggable="true" data-cmd-id="${cmd.id}">
           <div>
-            <span class="transport-tag transport-${cmd.transport.toLowerCase()}">${escapeHtml(cmd.transport)}</span>
             <span class="device-kind">${escapeHtml(cmd.brand)} · ${escapeHtml(cmd.model)}</span>
             <h3>${escapeHtml(cmd.title)}</h3>
             <code class="cmd-template-preview">${escapeHtml(cmd.template)}</code>
             ${cmd.description ? `<p style="margin-top: 6px;">${escapeHtml(cmd.description)}</p>` : ""}
           </div>
           <div class="row-actions">
+            <div class="cmd-order-controls">
+              <span class="drag-handle" title="Перетащить для изменения порядка" aria-hidden="true">⋮⋮</span>
+              <button type="button" class="icon-button cmd-move-btn" data-action="move-up" data-id="${cmd.id}" title="Переместить выше" aria-label="Переместить выше" ${idx === 0 ? "disabled" : ""}>↑</button>
+              <button type="button" class="icon-button cmd-move-btn" data-action="move-down" data-id="${cmd.id}" title="Переместить ниже" aria-label="Переместить ниже" ${idx === filtered.length - 1 ? "disabled" : ""}>↓</button>
+            </div>
             <label class="constructor-toggle" title="Показывать эту команду в выпадающем списке конструктора">
               <input type="checkbox" data-action="toggle-constructor" data-id="${cmd.id}" ${cmd.in_constructor ? "checked" : ""}>
               <span>В конструкторе</span>
@@ -1950,7 +2020,64 @@ function renderCommandsDirectory(panel, commands) {
       target.in_constructor = checkbox.checked;
       persistDatabase();
       toast(checkbox.checked ? "Команда добавлена в конструктор." : "Команда скрыта из конструктора.");
-      renderCommandsDirectory(panel, getLocalCommands({ status: "active" }));
+      renderCommandsDirectory(panel, getLocalCommands({ status: "active", query: $("#search")?.value.trim() || "" }));
+    });
+  });
+
+  const handleMove = (cmdId, delta) => {
+    const pos = filteredIds.indexOf(Number(cmdId));
+    const nextPos = pos + delta;
+    if (pos < 0 || nextPos < 0 || nextPos >= filteredIds.length) return;
+    const reordered = [...filteredIds];
+    [reordered[pos], reordered[nextPos]] = [reordered[nextPos], reordered[pos]];
+    reorderCommandsSubset(reordered);
+    renderCommandsDirectory(panel, getLocalCommands({ status: "active", query: $("#search")?.value.trim() || "" }));
+  };
+
+  $$('[data-action="move-up"]', panel).forEach((btn) => {
+    btn.addEventListener("click", () => handleMove(btn.dataset.id, -1));
+  });
+  $$('[data-action="move-down"]', panel).forEach((btn) => {
+    btn.addEventListener("click", () => handleMove(btn.dataset.id, 1));
+  });
+
+  let draggedCmdId = null;
+  $$(".cmd-row", panel).forEach((row) => {
+    row.addEventListener("dragstart", (event) => {
+      draggedCmdId = Number(row.dataset.cmdId);
+      row.classList.add("is-dragging");
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", String(draggedCmdId));
+      }
+    });
+    row.addEventListener("dragend", () => {
+      draggedCmdId = null;
+      row.classList.remove("is-dragging");
+      $$(".cmd-row.is-drag-over", panel).forEach((el) => el.classList.remove("is-drag-over"));
+    });
+    row.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      if (draggedCmdId === null || Number(row.dataset.cmdId) === draggedCmdId) return;
+      row.classList.add("is-drag-over");
+    });
+    row.addEventListener("dragleave", () => {
+      row.classList.remove("is-drag-over");
+    });
+    row.addEventListener("drop", (event) => {
+      event.preventDefault();
+      row.classList.remove("is-drag-over");
+      const targetId = Number(row.dataset.cmdId);
+      const sourceId = draggedCmdId ?? Number(event.dataTransfer?.getData("text/plain"));
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      const fromIdx = filteredIds.indexOf(sourceId);
+      const toIdx = filteredIds.indexOf(targetId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const reordered = [...filteredIds];
+      const [moved] = reordered.splice(fromIdx, 1);
+      reordered.splice(toIdx, 0, moved);
+      reorderCommandsSubset(reordered);
+      renderCommandsDirectory(panel, getLocalCommands({ status: "active", query: $("#search")?.value.trim() || "" }));
     });
   });
 }
@@ -1964,7 +2091,7 @@ function mergeBrandCommands(commands) {
       byKey.set(key, cmd);
     }
   });
-  return [...byKey.values()];
+  return [...byKey.values()].sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0));
 }
 
 function render() {
@@ -2150,8 +2277,6 @@ function openCommandDialog(command = null, defaultDeviceId = null) {
   form.elements.device_id.value = command?.device_id || defaultDeviceId || state.devices[0].id;
   form.elements.title.value = command?.title || "";
   form.elements.template.value = command?.template || "";
-  form.elements.transport.value = command?.transport || "SMS";
-  form.elements.tags.value = command?.tags || "";
   form.elements.description.value = command?.description || "";
   $("#command-in-constructor").checked = command ? Boolean(command.in_constructor) : true;
   $("#command-dialog-title").textContent = command ? "Изменить команду" : "Новая команда";
@@ -2409,6 +2534,8 @@ async function submitCommand(form) {
   data.in_constructor = $("#command-in-constructor").checked;
   const existing = id ? state.commands?.find((command) => command.id === Number(id)) : null;
   if (existing) data.source_doc = existing.source_doc;
+  data.transport = existing?.transport || "SMS";
+  data.tags = existing?.tags || "";
   const result = addOrUpdateCommand(data, id || null);
   $("#command-dialog").close();
   toast(id ? "Команда обновлена." : "Команда добавлена.");

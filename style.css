@@ -541,7 +541,40 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 .data-row h3 { margin: 7px 0 3px; font-size: 17px; }
 .data-row h3 span { font-weight: 450; }
 .data-row p { margin: 0; color: var(--ink-soft); font-size: 13px; }
-.row-actions { display: flex; flex-shrink: 0; gap: 6px; }
+.row-actions { display: flex; flex-shrink: 0; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cmd-order-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 32px;
+  color: var(--muted);
+  cursor: grab;
+  user-select: none;
+  font-size: 15px;
+  letter-spacing: -2px;
+}
+.drag-handle:active { cursor: grabbing; }
+.cmd-move-btn {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+.cmd-row.is-dragging {
+  opacity: .5;
+}
+.cmd-row.is-drag-over {
+  border-top: 2px solid var(--green);
+  background: #f2f9f5;
+}
 .text-button {
   min-height: 42px;
   padding: 5px 9px;
