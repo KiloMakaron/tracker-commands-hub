@@ -982,13 +982,21 @@ function renderHistoryView(panel, query = "") {
           </div>
         </summary>
         <div class="history-messages">
-          ${group.items.map((item) => `<article class="ctor-history-item">
-            <div class="ctor-history-meta">
-              <span>${item.direction === "in" ? "← Входящее" : "→ Исходящее"} · ${escapeHtml(formatGatewayTime(item.timestamp))} · SIM ${escapeHtml(String(item.simNumber || 2))}${item.gatewayName ? ` · ${escapeHtml(item.gatewayName)}` : ""}</span>
-              <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(item.text || "")}">Копировать</button>
-            </div>
-            <p class="ctor-history-text">${escapeHtml(item.text || "")}</p>
-          </article>`).join("")}
+          ${group.items.map((item) => {
+            const isIn = item.direction === "in";
+            const isErr = !isIn && /ошиб|err/i.test(String(item.status || ""));
+            const dirClass = isIn ? "history-msg--in" : "history-msg--out";
+            const errClass = isErr ? " history-msg--err" : "";
+            const badgeClass = isIn ? "history-dir-badge--in" : "history-dir-badge--out";
+            const badgeLabel = isIn ? "← Входящее" : "→ Исходящее";
+            return `<article class="ctor-history-item ${dirClass}${errClass}">
+              <div class="ctor-history-meta">
+                <span><span class="history-dir-badge ${badgeClass}">${badgeLabel}</span> ${escapeHtml(formatGatewayTime(item.timestamp))} · SIM ${escapeHtml(String(item.simNumber || 2))}${item.gatewayName ? ` · ${escapeHtml(item.gatewayName)}` : ""}</span>
+                <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(item.text || "")}">Копировать</button>
+              </div>
+              <p class="ctor-history-text">${escapeHtml(item.text || "")}</p>
+            </article>`;
+          }).join("")}
         </div>
       </details>`).join("")}</div>` : `<div class="empty-inline">${query ? "По вашему запросу записи в истории не найдены." : "Отправьте SMS или проверьте входящие в конструкторе — история появится здесь."}</div>`}`;
 }

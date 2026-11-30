@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracker-hub-static-v14";
+const CACHE_NAME = "tracker-hub-static-v15";
 const APP_SHELL = [
   "./index.html",
   "./style.css",

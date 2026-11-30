@@ -904,6 +904,41 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
+.history-msg--out {
+  background: #eef7f2;
+  border-color: #c6e6d5;
+  border-left: 4px solid #166534;
+  margin-left: 28px;
+}
+.history-msg--in {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  border-left: 4px solid #2563eb;
+  margin-right: 28px;
+}
+.history-msg--err {
+  background: #fef2f2;
+  border-color: #fecaca;
+  border-left: 4px solid #dc2626;
+}
+.history-dir-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin-right: 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.history-dir-badge--out {
+  background: #dcfce7;
+  color: #166534;
+}
+.history-dir-badge--in {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
 @media (max-width: 700px) {
   .history-summary {
     flex-direction: column;
@@ -912,6 +947,12 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   .history-summary-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+  .history-msg--out {
+    margin-left: 12px;
+  }
+  .history-msg--in {
+    margin-right: 12px;
   }
 }
 .password-field {
