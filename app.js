@@ -10,6 +10,9 @@ const state = {
   ctorPortOverride: null,
   ctorPassOverride: null,
   ctorExtraVars: {},
+  ctorCustomOpen: false,
+  ctorCustomText: "",
+  ctorCustomTitle: "",
   commandsBrandFilter: "",
   commandsConstructorFilter: "all",
   devicesConstructorFilter: "all",
@@ -854,12 +857,24 @@ function updateConstructorOutput(modelObj, commandObj) {
   const preset = selectedPreset();
   const output = $("#ctor-result-text");
   const smsBtn = $("#ctor-sms-btn");
-  if (!output || !commandObj) return;
-  const assembled = assemble(commandObj.template, currentCtorValues(preset, modelObj));
-  output.textContent = assembled;
+  const copyBtn = $("#ctor-copy-btn");
+  const sendBtn = $("#ctor-send-gateway-btn");
+  if (!output) return;
+
+  const template = state.ctorCustomOpen ? state.ctorCustomText : (commandObj?.template || "");
+  const hasTemplate = Boolean(String(template).trim());
+  const assembled = hasTemplate
+    ? assemble(template, currentCtorValues(preset, modelObj))
+    : "";
+
+  output.textContent = assembled || (state.ctorCustomOpen ? "Введите текст команды" : "Выберите или добавьте команду");
+  if (copyBtn) copyBtn.disabled = !hasTemplate;
+  if (sendBtn) sendBtn.disabled = !hasTemplate || state.gatewaySending;
   if (smsBtn) {
     const number = ($("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
     smsBtn.href = `sms:${number.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
+    if (hasTemplate) smsBtn.removeAttribute("aria-disabled");
+    else smsBtn.setAttribute("aria-disabled", "true");
   }
 }
 
@@ -1299,8 +1314,10 @@ function renderConstructor(panel, models, activeModel, commands) {
       }).join("")}</div>`
     : "";
 
-  const assembled = activeCommand
-    ? assemble(activeCommand.template, currentCtorValues(preset, activeModel))
+  const activeTemplate = state.ctorCustomOpen ? state.ctorCustomText : (activeCommand?.template || "");
+  const hasActiveTemplate = Boolean(String(activeTemplate).trim());
+  const assembled = hasActiveTemplate
+    ? assemble(activeTemplate, currentCtorValues(preset, activeModel))
     : "";
   const smsHref = `sms:${simValue.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
   const recentPhones = state.gateway?.recentPhones || [];
@@ -1315,7 +1332,10 @@ function renderConstructor(panel, models, activeModel, commands) {
     </div>
 
     <section class="ctor-step">
-      <h2 class="ctor-step-title">1. Устройство</h2>
+      <div class="ctor-step-head">
+        <span class="ctor-step-badge">1</span>
+        <h2 class="ctor-step-title">Устройство</h2>
+      </div>
       <div class="ctor-grid-2">
         <label class="ctor-field">Бренд
           <select id="ctor-brand-select">
@@ -1331,7 +1351,10 @@ function renderConstructor(panel, models, activeModel, commands) {
     </section>
 
     <section class="ctor-step">
-      <h2 class="ctor-step-title">2. Сервер и PIN / Пароль</h2>
+      <div class="ctor-step-head">
+        <span class="ctor-step-badge">2</span>
+        <h2 class="ctor-step-title">Сервер и пароль</h2>
+      </div>
       <div class="ctor-server-row">
         <label class="ctor-field">Сервер
           <select id="ctor-server-select">
@@ -1345,59 +1368,87 @@ function renderConstructor(panel, models, activeModel, commands) {
           <input id="ctor-port-input" value="${escapeHtml(portValue)}" placeholder="Порт">
         </label>
       </div>
-      <div class="ctor-grid-2">
-        <label class="ctor-field">Пароль / PIN устройства
-          <input id="ctor-pass-input" value="${escapeHtml(passValue)}" placeholder="0000">
-        </label>
-        <label class="ctor-field">SIM-номер трекера
-          <input id="ctor-sim-input" type="tel" inputmode="tel" value="${escapeHtml(simValue)}" placeholder="+7 900 000-00-00">
-        </label>
-      </div>
-    </section>
-
-    <section class="ctor-step">
-      <h2 class="ctor-step-title">3. Команда из списка</h2>
-      <label class="ctor-field">Команда
-        <select id="ctor-command-select">
-          ${visibleCommands.length
-            ? visibleCommands.map((c) => `<option value="${c.id}" ${String(c.id) === String(state.ctorCommandId) ? "selected" : ""}>${escapeHtml(c.title)}</option>`).join("")
-            : '<option value="">Нет команд для этого устройства</option>'}
-        </select>
+      <label class="ctor-field">Пароль / PIN устройства
+        <input id="ctor-pass-input" value="${escapeHtml(passValue)}" placeholder="0000">
       </label>
-      ${extraFieldsHtml}
     </section>
 
     <section class="ctor-step">
-      <h2 class="ctor-step-title">4. Готовая SMS</h2>
-      <output class="ctor-result" id="ctor-result-text">${escapeHtml(assembled || "Выберите или добавьте команду")}</output>
-      <div class="ctor-gateway-row">
-        <label class="ctor-field">Телефон (шлюз)
-          <select id="ctor-gateway-profile">
-            ${gatewayProfiles.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === activeGateway.id ? "selected" : ""}>${escapeHtml(p.name)}${isGatewayConfigured(p) ? "" : " (не настроен)"}</option>`).join("")}
+      <div class="ctor-step-head">
+        <span class="ctor-step-badge">3</span>
+        <h2 class="ctor-step-title">Команды</h2>
+      </div>
+      <div class="ctor-command-row">
+        <label class="ctor-field">Команда из списка
+          <select id="ctor-command-select">
+            ${visibleCommands.length
+              ? visibleCommands.map((c) => `<option value="${c.id}" ${String(c.id) === String(state.ctorCommandId) ? "selected" : ""}>${escapeHtml(c.title)}</option>`).join("")
+              : '<option value="">Нет команд для этого устройства</option>'}
           </select>
         </label>
-        <label class="ctor-field">Недавние номера
-          <select id="ctor-phone-history-select" ${recentPhones.length ? "" : "disabled"}>
-            <option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>
-            ${recentPhones.map((p) => `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) && normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
-          </select>
+        <button type="button" class="button button-secondary ctor-custom-toggle" id="ctor-custom-cmd-toggle">${state.ctorCustomOpen ? "Отмена" : "+ Своя команда"}</button>
+      </div>
+      ${state.ctorCustomOpen ? `<div class="ctor-custom-cmd-box">
+        <label class="ctor-field">Текст команды
+          <textarea id="ctor-custom-cmd-text" rows="2" placeholder="Например: setparam 2004:{ip} или любой текст">${escapeHtml(state.ctorCustomText)}</textarea>
         </label>
-        <label class="ctor-field">Слот SIM
-          <select id="ctor-gateway-sim">
-            <option value="1" ${activeSimSlot === 1 ? "selected" : ""}>SIM 1</option>
-            <option value="2" ${activeSimSlot === 2 ? "selected" : ""}>SIM 2</option>
-          </select>
-        </label>
+        <div class="ctor-custom-save-row">
+          <label class="ctor-field">Название для сохранения
+            <input id="ctor-custom-cmd-title" maxlength="240" value="${escapeHtml(state.ctorCustomTitle)}" placeholder="Например: Запрос баланса">
+          </label>
+          <button type="button" class="button button-primary" id="ctor-custom-cmd-save">Сохранить в список</button>
+        </div>
+      </div>` : ""}
+      ${!state.ctorCustomOpen ? extraFieldsHtml : ""}
+    </section>
+
+    <section class="ctor-step ctor-step-final">
+      <div class="ctor-step-head">
+        <span class="ctor-step-badge">4</span>
+        <h2 class="ctor-step-title">Готовая SMS и отправка</h2>
+      </div>
+      <output class="ctor-result" id="ctor-result-text">${escapeHtml(assembled || (state.ctorCustomOpen ? "Введите текст команды" : "Выберите или добавьте команду"))}</output>
+      <div class="ctor-send-groups">
+        <div class="ctor-send-row">
+          <span class="ctor-send-label">Кому</span>
+          <div class="ctor-grid-2">
+            <label class="ctor-field">SIM-номер трекера
+              <input id="ctor-sim-input" type="tel" inputmode="tel" value="${escapeHtml(simValue)}" placeholder="+7 900 000-00-00">
+            </label>
+            <label class="ctor-field">Недавние номера
+              <select id="ctor-phone-history-select" ${recentPhones.length ? "" : "disabled"}>
+                <option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>
+                ${recentPhones.map((p) => `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) && normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="ctor-send-row">
+          <span class="ctor-send-label">Откуда</span>
+          <div class="ctor-grid-2">
+            <label class="ctor-field">Телефон (шлюз)
+              <select id="ctor-gateway-profile">
+                ${gatewayProfiles.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === activeGateway.id ? "selected" : ""}>${escapeHtml(p.name)}${isGatewayConfigured(p) ? "" : " (не настроен)"}</option>`).join("")}
+              </select>
+            </label>
+            <label class="ctor-field">Слот SIM
+              <select id="ctor-gateway-sim">
+                <option value="1" ${activeSimSlot === 1 ? "selected" : ""}>SIM 1</option>
+                <option value="2" ${activeSimSlot === 2 ? "selected" : ""}>SIM 2</option>
+              </select>
+            </label>
+          </div>
+        </div>
       </div>
       <div class="ctor-actions">
-        <button type="button" class="button button-secondary" id="ctor-copy-btn" ${!activeCommand ? "disabled" : ""}>Копировать</button>
-        <button type="button" class="button button-primary" id="ctor-send-gateway-btn" ${!activeCommand || state.gatewaySending ? "disabled" : ""}>${state.gatewaySending ? "Отправка…" : "Отправить SMS"}</button>
+        <button type="button" class="button button-primary" id="ctor-send-gateway-btn" ${!hasActiveTemplate || state.gatewaySending ? "disabled" : ""}>${state.gatewaySending ? "Отправка…" : "Отправить SMS"}</button>
+        <button type="button" class="button button-secondary" id="ctor-copy-btn" ${!hasActiveTemplate ? "disabled" : ""}>Копировать</button>
         <button type="button" class="button button-secondary" id="ctor-check-inbox-btn" ${state.gatewayChecking ? "disabled" : ""}>${state.gatewayChecking ? "Проверка…" : "Проверить ответ"}</button>
-        <a class="button button-secondary" id="ctor-sms-btn" href="${escapeHtml(smsHref)}" ${!activeCommand ? 'aria-disabled="true"' : ""}>SMS ↗</a>
+        <a class="button button-secondary" id="ctor-sms-btn" href="${escapeHtml(smsHref)}" ${!hasActiveTemplate ? 'aria-disabled="true"' : ""}>SMS ↗</a>
       </div>
       <div id="ctor-gateway-status-host">${renderGatewayStatusHtml()}</div>
       <div id="ctor-inbox-host">${renderInboxMessagesHtml(simValue)}</div>
-      ${activeCommand ? `<div class="ctor-manage">
+      ${activeCommand && !state.ctorCustomOpen ? `<div class="ctor-manage">
         <button type="button" class="text-button" data-action="edit-command" data-id="${activeCommand.id}">✎ Изменить шаблон</button>
       </div>` : ""}
     </section>
@@ -1494,9 +1545,62 @@ function renderConstructor(panel, models, activeModel, commands) {
 
   $("#ctor-command-select").addEventListener("change", (event) => {
     state.ctorCommandId = event.target.value;
+    state.ctorCustomOpen = false;
     persistDatabase();
     render();
   });
+
+  $("#ctor-custom-cmd-toggle").addEventListener("click", () => {
+    state.ctorCustomOpen = !state.ctorCustomOpen;
+    render();
+    if (state.ctorCustomOpen) {
+      $("#ctor-custom-cmd-text")?.focus();
+    }
+  });
+
+  const customCmdText = $("#ctor-custom-cmd-text");
+  if (customCmdText) {
+    customCmdText.addEventListener("input", (event) => {
+      state.ctorCustomText = event.target.value;
+      updateConstructorOutput(activeModel, activeCommand);
+    });
+  }
+
+  const customCmdTitle = $("#ctor-custom-cmd-title");
+  if (customCmdTitle) {
+    customCmdTitle.addEventListener("input", (event) => {
+      state.ctorCustomTitle = event.target.value;
+    });
+  }
+
+  const customCmdSave = $("#ctor-custom-cmd-save");
+  if (customCmdSave) {
+    customCmdSave.addEventListener("click", () => {
+      const template = String(state.ctorCustomText || "");
+      if (!template.trim()) {
+        toast("Введите текст команды.", true);
+        $("#ctor-custom-cmd-text")?.focus();
+        return;
+      }
+      const title = String(state.ctorCustomTitle || "").trim() || template.trim().slice(0, 30);
+      const savedCmd = addOrUpdateCommand({
+        device_id: activeModel.dbDeviceId,
+        title,
+        template,
+        transport: "SMS",
+        tags: "",
+        description: "",
+        in_constructor: true,
+      });
+      state.ctorCommandId = String(savedCmd.id);
+      state.ctorCustomOpen = false;
+      state.ctorCustomText = "";
+      state.ctorCustomTitle = "";
+      persistDatabase();
+      render();
+      toast("Команда сохранена.");
+    });
+  }
 
   $$("[data-ctor-extra]", panel).forEach((input) => {
     input.addEventListener("input", () => {
@@ -1507,14 +1611,16 @@ function renderConstructor(panel, models, activeModel, commands) {
   });
 
   $("#ctor-copy-btn").addEventListener("click", async () => {
+    const hasTpl = state.ctorCustomOpen ? Boolean(state.ctorCustomText.trim()) : Boolean(activeCommand);
     const text = $("#ctor-result-text").textContent;
-    if (!text) return;
+    if (!hasTpl || !text) return;
     await copyText(text);
     toast(text.includes("{") ? "Скопировано; проверьте незаполненные переменные." : "Скопировано.");
   });
 
   $("#ctor-send-gateway-btn").addEventListener("click", async () => {
-    if (!activeCommand || state.gatewaySending) return;
+    const hasTpl = state.ctorCustomOpen ? Boolean(state.ctorCustomText.trim()) : Boolean(activeCommand);
+    if (!hasTpl || state.gatewaySending) return;
     const phone = ($("#ctor-sim-input")?.value || "").trim();
     const messageText = $("#ctor-result-text")?.textContent || "";
     const simSlot = Number($("#ctor-gateway-sim")?.value || getActiveGatewayProfile().simNumber || 2);
@@ -1528,7 +1634,8 @@ function renderConstructor(panel, models, activeModel, commands) {
   });
 
   $("#ctor-sms-btn").addEventListener("click", (event) => {
-    if (!activeCommand) {
+    const hasTpl = state.ctorCustomOpen ? Boolean(state.ctorCustomText.trim()) : Boolean(activeCommand);
+    if (!hasTpl) {
       event.preventDefault();
       return;
     }

@@ -3,7 +3,7 @@
   --ink: #17231e;
   --ink-soft: #4a5a52;
   --muted: #65756d;
-  --paper: #f2f5f1;
+  --paper: #f1f5f2;
   --surface: #fff;
   --line: #d7dfd8;
   --line-strong: #aab8ad;
@@ -666,20 +666,92 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 }
 .ctor-step {
   display: grid;
-  gap: 12px;
+  gap: 14px;
   padding: 18px 20px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid #dce3de;
+  border-left: 3px solid #d1dfd6;
+  border-radius: 8px;
   background: var(--surface);
-  box-shadow: 0 2px 8px rgba(16, 28, 21, 0.04);
+  box-shadow: 0 3px 12px rgba(16, 28, 21, 0.05);
+}
+.ctor-step-final {
+  border: 1.5px solid #9ecab0;
+  border-left: 4px solid #166534;
+  background: #f6fbf8;
+}
+.ctor-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ctor-step-badge {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: #166534;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 .ctor-step-title {
   margin: 0;
-  color: var(--muted);
+  color: #14221a;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+.ctor-command-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+.ctor-custom-toggle {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.ctor-custom-cmd-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed #9ecab0;
+  border-radius: 6px;
+  background: #f8fbf9;
+}
+.ctor-custom-cmd-box textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--ink);
+  background: #fff;
+  font: 14px/1.45 ui-monospace, "Cascadia Code", Consolas, monospace;
+  resize: vertical;
+}
+.ctor-custom-save-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+.ctor-send-groups {
+  display: grid;
+  gap: 10px;
+}
+.ctor-send-row {
+  display: grid;
+  gap: 6px;
+}
+.ctor-send-label {
   font-size: 11px;
   font-weight: 750;
-  letter-spacing: .06em;
+  letter-spacing: .05em;
   text-transform: uppercase;
+  color: #355442;
 }
 .ctor-grid-2 {
   display: grid;
@@ -744,12 +816,16 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
 }
 .ctor-actions {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: 1.45fr 1fr 1fr 1fr;
   gap: 10px;
 }
 .ctor-actions .button {
   min-height: 48px;
   font-size: 14px;
+}
+.ctor-actions .button-primary {
+  font-size: 15px;
+  box-shadow: 0 2px 8px rgba(16, 76, 53, 0.22);
 }
 .ctor-gateway-row {
   display: grid;
@@ -1018,8 +1094,12 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   .ctor-grid-2,
   .ctor-server-row,
   .ctor-gateway-row,
-  .ctor-actions {
+  .ctor-command-row,
+  .ctor-custom-save-row {
     grid-template-columns: 1fr;
+  }
+  .ctor-actions {
+    grid-template-columns: 1fr 1fr;
   }
 }
 .kind-tracker {
