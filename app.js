@@ -35,7 +35,8 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const CUSTOM_OPTION = "__custom__";
 const STORAGE_KEY = "tracker_hub_static_db_v1";
 const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
-const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
+const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v2";
+const LEGACY_DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
 const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
 let storageWarningShown = false;
@@ -73,6 +74,14 @@ function safeStorageSet(key, value) {
   }
 }
 
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* ignore */
+  }
+}
+
 function modelDeletedKey(brand, model) {
   return `${normalizeName(brand)}|${normalizeName(model)}`;
 }
@@ -99,19 +108,14 @@ function isModelDeleted(brand, model) {
 function markModelDeleted(brand, model) {
   const set = loadDeletedModels();
   set.add(modelDeletedKey(brand, model));
-  expandModelName(brand, model).forEach((part) => {
-    set.add(modelDeletedKey(brand, part));
-  });
   saveDeletedModels(set);
 }
 
 function unmarkModelDeleted(brand, model) {
   const set = loadDeletedModels();
-  let changed = set.delete(modelDeletedKey(brand, model));
-  expandModelName(brand, model).forEach((part) => {
-    if (set.delete(modelDeletedKey(brand, part))) changed = true;
-  });
-  if (changed) saveDeletedModels(set);
+  if (set.delete(modelDeletedKey(brand, model))) {
+    saveDeletedModels(set);
+  }
 }
 
 function createDefaultGatewayProfile(index = 1, overrides = {}) {
@@ -539,6 +543,7 @@ function showError(error) {
 }
 
 async function loadData({ forceDatabase = false } = {}) {
+  safeStorageRemove(LEGACY_DELETED_MODELS_STORAGE_KEY);
   state.gateway = loadGatewaySettings();
   updateGatewayIndicator();
   const cachedRaw = safeStorageGet(STORAGE_KEY);
@@ -1941,6 +1946,7 @@ async function refreshDatabaseFromNetwork() {
     fetchJsonAsset("./database.json"),
     fetchJsonAsset("./server_ports_catalog.json"),
   ]);
+  safeStorageRemove(DELETED_MODELS_STORAGE_KEY);
   const database = normalizeDatabase(rawDatabase);
   setDatabase(database, portsCatalog);
 
