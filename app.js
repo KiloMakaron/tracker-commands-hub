@@ -850,19 +850,91 @@ function renderInboxMessagesHtml(phoneRaw) {
   </div>`;
 }
 
-function renderGatewayHistoryHtml() {
-  const history = state.gateway?.history || [];
-  if (!history.length) return "";
-  return `<details class="ctor-history-block" id="ctor-history-block">
-    <summary>Журнал отправок и ответов (${history.length})</summary>
-    <div class="ctor-history-list">${history.map((item) => `<article class="ctor-history-item">
-      <div class="ctor-history-meta">
-        <span>${item.direction === "in" ? "← Входящее" : "→ Отправлено"} · ${escapeHtml(item.phone || "—")} · SIM ${escapeHtml(String(item.simNumber || 2))} · ${escapeHtml(formatGatewayTime(item.timestamp))}</span>
-        <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(item.text || "")}">Копировать</button>
+function groupHistoryByPhone(history = [], query = "") {
+  const groupsMap = new Map();
+  history.forEach((item) => {
+    const digits = normalizePhoneDigits(item.phone) || String(item.phone || "").trim() || "unknown";
+    if (!groupsMap.has(digits)) {
+      groupsMap.set(digits, {
+        key: digits,
+        digits,
+        phone: item.phone || (digits !== "unknown" ? `+${digits}` : "Неизвестный номер"),
+        items: [],
+      });
+    }
+    const group = groupsMap.get(digits);
+    if (item.phone && String(item.phone).startsWith("+") && !String(group.phone).startsWith("+")) {
+      group.phone = item.phone;
+    }
+    group.items.push(item);
+  });
+
+  const toMs = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : t;
+  };
+
+  let groups = [...groupsMap.values()].map((group) => {
+    const sortedItems = [...group.items].sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp));
+    return {
+      ...group,
+      items: sortedItems,
+      lastTimestamp: sortedItems[0]?.timestamp || "",
+      lastMs: toMs(sortedItems[0]?.timestamp),
+    };
+  }).sort((a, b) => b.lastMs - a.lastMs);
+
+  const q = String(query || "").trim();
+  if (q) {
+    const qLower = q.toLowerCase();
+    const qRawDigits = q.replace(/\D/g, "");
+    const qNormDigits = qRawDigits.startsWith("8") && qRawDigits.length >= 2
+      ? `7${qRawDigits.slice(1)}`
+      : qRawDigits;
+    groups = groups.filter((group) => {
+      const phoneMatch = group.phone.toLowerCase().includes(qLower)
+        || (qNormDigits && group.digits.includes(qNormDigits));
+      if (phoneMatch) return true;
+      return group.items.some((item) => String(item.text || "").toLowerCase().includes(qLower));
+    });
+  }
+  return groups;
+}
+
+function renderHistoryView(panel, query = "") {
+  const allHistory = state.gateway?.history || [];
+  const groups = groupHistoryByPhone(allHistory, query);
+  const autoOpenSingle = groups.length === 1;
+
+  panel.innerHTML = `<div class="section-heading">
+      <div>
+        <h2>История отправок и ответов</h2>
+        <p>${allHistory.length ? `Номеров: ${groups.length} · Записей в журнале: ${allHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
       </div>
-      <p class="ctor-history-text">${escapeHtml(item.text || "")}</p>
-    </article>`).join("")}</div>
-  </details>`;
+      <button type="button" class="button button-secondary danger-text" data-action="clear-history" ${allHistory.length ? "" : "disabled"}>Очистить журнал</button>
+    </div>
+    ${groups.length ? `<div class="history-list">${groups.map((group) => `
+      <details class="history-card" ${autoOpenSingle ? "open" : ""}>
+        <summary class="history-summary">
+          <div class="history-summary-info">
+            <span class="history-summary-phone">${escapeHtml(group.phone)}</span>
+            <span class="history-summary-meta">Сообщений: ${group.items.length} · Последнее: ${escapeHtml(formatGatewayTime(group.lastTimestamp))}</span>
+          </div>
+          <div class="history-summary-actions">
+            <button type="button" class="button button-secondary" data-action="history-to-constructor" data-phone="${escapeHtml(group.phone)}">В конструктор</button>
+            <button type="button" class="text-button danger-text" data-action="delete-history-phone" data-phone-key="${escapeHtml(group.key)}">Удалить</button>
+          </div>
+        </summary>
+        <div class="history-messages">
+          ${group.items.map((item) => `<article class="ctor-history-item">
+            <div class="ctor-history-meta">
+              <span>${item.direction === "in" ? "← Входящее" : "→ Исходящее"} · ${escapeHtml(formatGatewayTime(item.timestamp))} · SIM ${escapeHtml(String(item.simNumber || 2))}${item.gatewayName ? ` · ${escapeHtml(item.gatewayName)}` : ""}</span>
+              <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(item.text || "")}">Копировать</button>
+            </div>
+            <p class="ctor-history-text">${escapeHtml(item.text || "")}</p>
+          </article>`).join("")}
+        </div>
+      </details>`).join("")}</div>` : `<div class="empty-inline">${query ? "По вашему запросу записи в истории не найдены." : "Отправьте SMS или проверьте входящие в конструкторе — история появится здесь."}</div>`}`;
 }
 
 function updateRecentPhonesSelect(currentValue = "") {
@@ -877,11 +949,14 @@ function updateRecentPhonesSelect(currentValue = "") {
 }
 
 function updateGatewayUi() {
+  if (state.view === "history") {
+    renderHistoryView($("#view-panel"), $("#search")?.value.trim() || "");
+    return;
+  }
   if (state.view !== "constructor") return;
   const phoneVal = ($("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "").trim();
   const statusHost = $("#ctor-gateway-status-host");
   const inboxHost = $("#ctor-inbox-host");
-  const historyHost = $("#ctor-history-host");
   const sendBtn = $("#ctor-send-gateway-btn");
   const checkBtn = $("#ctor-check-inbox-btn");
   if (sendBtn) {
@@ -895,7 +970,6 @@ function updateGatewayUi() {
   updateRecentPhonesSelect(phoneVal);
   if (statusHost) statusHost.innerHTML = renderGatewayStatusHtml();
   if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(phoneVal);
-  if (historyHost) historyHost.innerHTML = renderGatewayHistoryHtml();
 }
 
 function stopInboxPolling(reasonText = "", tone = "neutral") {
@@ -1259,7 +1333,6 @@ function renderConstructor(panel, models, activeModel, commands) {
       </div>
       <div id="ctor-gateway-status-host">${renderGatewayStatusHtml()}</div>
       <div id="ctor-inbox-host">${renderInboxMessagesHtml(simValue)}</div>
-      <div id="ctor-history-host">${renderGatewayHistoryHtml()}</div>
       ${activeCommand ? `<div class="ctor-manage">
         <button type="button" class="text-button" data-action="edit-command" data-id="${activeCommand.id}">✎ Изменить шаблон</button>
       </div>` : ""}
@@ -1557,7 +1630,7 @@ function mergeBrandCommands(commands) {
 }
 
 function render() {
-  $("#catalog-tools").hidden = !["constructor", "commands"].includes(state.view);
+  $("#catalog-tools").hidden = !["constructor", "commands", "history"].includes(state.view);
   $$(".tab-nav").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === state.view));
   const panel = $("#view-panel");
   panel.setAttribute("aria-busy", "true");
@@ -1592,6 +1665,8 @@ function render() {
     renderCommandsDirectory(panel, commands);
   } else if (state.view === "devices") {
     renderDevices(panel);
+  } else if (state.view === "history") {
+    renderHistoryView(panel, query);
   } else {
     renderPresets(panel);
   }
@@ -2301,6 +2376,37 @@ document.addEventListener("click", async (event) => {
       if (text) {
         await copyText(text);
         toast("Ответ скопирован.");
+      }
+    }
+    if (action === "clear-history") {
+      if ((state.gateway?.history?.length || 0) && confirm("Очистить весь журнал отправок и ответов?")) {
+        state.gateway.history = [];
+        saveGatewaySettings();
+        toast("Журнал очищен.");
+        render();
+      }
+    }
+    if (action === "history-to-constructor") {
+      event.preventDefault();
+      event.stopPropagation();
+      const phone = normalizePhoneForSend(button.dataset.phone || "") || button.dataset.phone || "";
+      if (phone) safeStorageSet("tracker-hub-sim", phone);
+      state.view = "constructor";
+      $("#search").value = "";
+      render();
+      toast(`Номер ${phone} подставлен в конструктор.`);
+    }
+    if (action === "delete-history-phone") {
+      event.preventDefault();
+      event.stopPropagation();
+      const phoneKey = button.dataset.phoneKey || "";
+      if (confirm("Удалить всю историю сообщений для этого номера?")) {
+        state.gateway.history = (state.gateway?.history || []).filter(
+          (item) => (normalizePhoneDigits(item.phone) || String(item.phone || "").trim() || "unknown") !== phoneKey,
+        );
+        saveGatewaySettings();
+        toast("История по номеру удалена.");
+        render();
       }
     }
   } catch (error) { showError(error); }
