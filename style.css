@@ -882,32 +882,6 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   padding: 0 12px;
   font-size: 13px;
 }
-.gateway-webhook-box {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-}
-.gateway-webhook-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.gateway-webhook-url {
-  display: block;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--ink);
-  word-break: break-all;
-  user-select: all;
-}
 .gateway-advanced-details {
   border: 1px solid var(--line);
   border-radius: 10px;

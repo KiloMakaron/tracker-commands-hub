@@ -3301,19 +3301,6 @@ document.addEventListener("click", (event) => {
 
 let editingGatewayProfileId = "";
 
-const SMS_WEBHOOK_BASE_URL = "https://204-44-125-5.sslip.io/sms-webhook?token=U-mE0gltEl6qbqZruabxxCDVM4aLASIq";
-
-function buildGatewayWebhookUrl(profileName = "") {
-  return `${SMS_WEBHOOK_BASE_URL}&phone=${encodeURIComponent(String(profileName || "").trim())}`;
-}
-
-function updateGatewayWebhookUrl(profileName = "") {
-  const urlEl = $("#gateway-webhook-url");
-  if (urlEl) {
-    urlEl.textContent = buildGatewayWebhookUrl(profileName);
-  }
-}
-
 function fillGatewayFormProfile(profileId) {
   const gw = state.gateway || loadGatewaySettings();
   const profiles = gw.profiles || [createDefaultGatewayProfile(1)];
@@ -3335,7 +3322,6 @@ function fillGatewayFormProfile(profileId) {
   if (deleteBtn) deleteBtn.disabled = profiles.length <= 1;
 
   form.elements.profileName.value = profile.name || "";
-  updateGatewayWebhookUrl(profile.name || "");
   form.elements.proxyUrl.value = profile.proxyUrl || DEFAULT_SMS_PROXY_URL;
   form.elements.username.value = profile.username || "";
   form.elements.password.value = profile.password || "";
@@ -3433,27 +3419,6 @@ if (clearGatewayCredsBtn) {
     if (hint) hint.hidden = true;
     toast("Доступы выбранного профиля очищены.");
     if (state.view === "constructor") render();
-  });
-}
-
-const gatewayProfileNameInput = $("#gateway-profile-name-input");
-if (gatewayProfileNameInput) {
-  gatewayProfileNameInput.addEventListener("input", (event) => {
-    updateGatewayWebhookUrl(event.target.value);
-  });
-}
-
-const copyGatewayWebhookBtn = $("#copy-gateway-webhook-btn");
-if (copyGatewayWebhookBtn) {
-  copyGatewayWebhookBtn.addEventListener("click", async () => {
-    const url = $("#gateway-webhook-url")?.textContent?.trim()
-      || buildGatewayWebhookUrl($("#gateway-profile-name-input")?.value || "");
-    try {
-      await copyText(url);
-      toast("URL вебхука скопирован.");
-    } catch (error) {
-      showError(error);
-    }
   });
 }
 
