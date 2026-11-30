@@ -637,7 +637,8 @@ function resolvePortForDevice(preset, device) {
 }
 
 function resolvePasswordValue(presetValue, device) {
-  return device?.default_password || presetValue || "";
+  const serverPass = presetValue !== undefined && presetValue !== null ? String(presetValue).trim() : "";
+  return serverPass !== "" ? serverPass : (device?.default_password || "");
 }
 
 function getBrandsList(constructorOnly = false) {
@@ -779,12 +780,14 @@ function currentCtorValues(preset, modelObj) {
   const portVal = state.ctorPortOverride !== null
     ? state.ctorPortOverride
     : resolvePortForDevice(preset, modelObj);
+  const presetPass = preset.variables?.pass || preset.variables?.pin || "";
+  const presetPin = preset.variables?.pin || preset.variables?.pass || "";
   const passVal = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(preset.variables?.pass, modelObj);
+    : resolvePasswordValue(presetPass, modelObj);
   const pinVal = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(preset.variables?.pin ?? preset.variables?.pass, modelObj);
+    : resolvePasswordValue(presetPin, modelObj);
   return {
     ...preset.variables,
     port: portVal,
@@ -1216,7 +1219,7 @@ function renderConstructor(panel, models, activeModel, commands) {
     : resolvePortForDevice(preset, activeModel);
   const passValue = state.ctorPassOverride !== null
     ? state.ctorPassOverride
-    : resolvePasswordValue(preset.variables?.pass, activeModel);
+    : resolvePasswordValue(preset.variables?.pass || preset.variables?.pin || "", activeModel);
   const rawSim = safeStorageGet("tracker-hub-sim");
   const simValue = rawSim ? normalizePhoneInput(rawSim) : "+7";
 
@@ -1787,7 +1790,17 @@ function renderDevices(panel) {
 
 function renderPresets(panel) {
   panel.innerHTML = `<div class="section-heading"><div><h2>Серверы и профили</h2><p>Профили подстановок, доступные в конструкторе команд.</p></div><button class="button button-primary" data-action="new-preset">＋ Новый сервер</button></div>
-    ${state.presets.length ? `<div class="data-list">${state.presets.map((preset) => `<article class="data-row"><div><span class="device-kind">${String(preset.id) === String(state.activePresetId) ? "Активный" : "Профиль"}</span><h3>${escapeHtml(preset.name)}</h3><p>${Object.entries(preset.variables).map(([key, value]) => `<span class="variable-summary"><b>{${escapeHtml(key)}}</b> ${escapeHtml(value || "не задано")}</span>`).join("")}</p></div><div class="row-actions"><button class="text-button" data-action="edit-preset" data-id="${preset.id}">Изменить</button><button class="text-button danger-text" data-action="delete-preset" data-id="${preset.id}">Удалить</button></div></article>`).join("")}</div>` : '<div class="empty-inline">Пресетов нет. Создайте профиль сервера.</div>'}`;
+    ${state.presets.length ? `<div class="data-list">${state.presets.map((preset) => {
+      const defaultPass = (preset.variables?.pass || preset.variables?.pin || "").trim();
+      const varsHtml = Object.entries(preset.variables || {})
+        .filter(([key]) => key !== "pass" && key !== "pin")
+        .map(([key, value]) => `<span class="variable-summary"><b>{${escapeHtml(key)}}</b> ${escapeHtml(value || "не задано")}</span>`)
+        .join("");
+      const passHtml = defaultPass
+        ? `<span class="variable-summary"><b>Пароль по умолчанию</b> ${escapeHtml(defaultPass)}</span>`
+        : "";
+      return `<article class="data-row"><div><span class="device-kind">${String(preset.id) === String(state.activePresetId) ? "Активный" : "Профиль"}</span><h3>${escapeHtml(preset.name)}</h3><p>${passHtml}${varsHtml}</p></div><div class="row-actions"><button class="text-button" data-action="edit-preset" data-id="${preset.id}">Изменить</button><button class="text-button danger-text" data-action="delete-preset" data-id="${preset.id}">Удалить</button></div></article>`;
+    }).join("")}</div>` : '<div class="empty-inline">Пресетов нет. Создайте профиль сервера.</div>'}`;
 }
 
 function openCommandDialog(command = null, defaultDeviceId = null) {
@@ -1981,8 +1994,8 @@ function openDeviceDialog(device = null) {
 }
 
 function renderVariableFields(variables = {}) {
-  const entries = new Map(Object.entries(variables));
-  ["ip", "port", "apn", "apn_user", "apn_pass", "pass", "pin"].forEach((key) => {
+  const entries = new Map(Object.entries(variables).filter(([key]) => key !== "pass" && key !== "pin"));
+  ["ip", "port", "apn", "apn_user", "apn_pass"].forEach((key) => {
     if (!entries.has(key)) entries.set(key, "");
   });
   $("#preset-variables").innerHTML = [...entries].map(([key, value]) =>
@@ -1995,6 +2008,10 @@ function openPresetDialog(preset = null) {
   form.reset();
   form.elements.id.value = preset?.id || "";
   form.elements.name.value = preset?.name || "";
+  const defaultPassInput = $("#preset-default-pass");
+  if (defaultPassInput) {
+    defaultPassInput.value = preset?.variables?.pass || preset?.variables?.pin || "";
+  }
   renderVariableFields(preset?.variables || {});
   $("#preset-dialog-title").textContent = preset ? "Настроить сервер" : "Новый сервер";
   $("#preset-dialog").showModal();
@@ -2253,6 +2270,14 @@ $("#preset-form").addEventListener("submit", (event) => {
     const key = input.closest(".variable-row").querySelector("span").textContent.slice(1, -1).trim();
     variables[key] = input.value;
   });
+  const defaultPass = ($("#preset-default-pass")?.value || "").trim();
+  if (defaultPass) {
+    variables.pass = defaultPass;
+    variables.pin = defaultPass;
+  } else {
+    delete variables.pass;
+    delete variables.pin;
+  }
   const name = form.elements.name.value.trim();
   if (state.presets.some((preset) => preset.id !== Number(id) && normalizeName(preset.name) === normalizeName(name))) {
     toast("Сервер с таким названием уже есть.", true);
