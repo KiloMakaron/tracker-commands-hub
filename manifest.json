@@ -1,7 +1,7 @@
 {
   "name": "Tracker Commands Hub",
   "short_name": "Tracker Hub",
-  "description": "Справочник команд GPS/ГЛОНАСС-трекеров и маяков",
+  "description": "Конструктор SMS-команд GPS/ГЛОНАСС-трекеров и маяков",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#104c35">
-  <meta name="description" content="Быстрый офлайн-конструктор команд GPS/ГЛОНАСС-трекеров">
+  <meta name="description" content="Конструктор SMS-команд GPS/ГЛОНАСС-трекеров">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
@@ -14,7 +14,7 @@
   <header class="topbar">
     <a class="brand" href="./index.html" aria-label="Tracker Commands Hub — главная">
       <span class="brand-mark" aria-hidden="true">⌁</span>
-      <span><strong>Tracker Commands Hub</strong><small>Офлайн-конструктор SMS-команд</small></span>
+      <span><strong>Tracker Commands Hub</strong><small>Конструктор SMS-команд</small></span>
     </a>
     <div class="topbar-actions">
       <button type="button" id="sms-gateway-button" class="icon-button topbar-gateway" title="Настройки SMS-шлюза" aria-label="Настройки SMS-шлюза">
@@ -213,7 +213,7 @@
             <li><b>Шаг 2 «Сервер и пароль»:</b> выберите сервер (<b>Wialon</b>, <b>Галактика</b>, <b>TrackRing</b> и др.) — адрес и порт подставятся сами.
               <br><span class="guide-note">Приоритет пароля:</span> 1) ручной ввод в поле пароля → 2) пароль устройства под выбранный сервер → 3) пароль по умолчанию сервера → 4) заводской пароль. Для <b>Teltonika</b> по умолчанию подставляется <code>0 0</code> для Wialon и два пробела (<code>"  "</code>) для Галактики.</li>
             <li><b>Шаг 3 «Команды»:</b> выберите команду из списка или нажмите <b>«+ Своя команда»</b>, чтобы ввести произвольный текст с переменными (например, <code>setparam 2004:{ip}</code>) и при необходимости сохранить его в общий список нажатием <b>«Сохранить в список»</b>.</li>
-            <li><b>Шаг 4 «Готовая SMS и отправка»:</b> укажите SIM-номер трекера (префикс <code>+7</code> уже подставлен, работает автоформатирование из <code>8...</code> и <code>9...</code>) или выберите из <b>«Недавних номеров»</b>, затем выберите телефон-шлюз и слот <code>SIM 1</code> / <code>SIM 2</code>.</li>
+            <li><b>Шаг 4 «Готовая SMS и отправка»:</b> укажите SIM-номер трекера (префикс <code>+7</code> уже подставлен, работает автоформатирование из <code>8...</code> и <code>9...</code>) или выберите из <b>«Недавних номеров»</b> (рядом с номером сразу видна подсказка, если трекер не ответил: <code>— доставлено, нет ответа</code> или <code>— нет ответа</code>), затем выберите телефон-шлюз и слот <code>SIM 1</code> / <code>SIM 2</code>.</li>
           </ol>
 
           <div class="guide-actions-explain">
@@ -355,9 +355,15 @@
           <h3><span class="ctor-step-badge">5</span> Журнал сообщений и проверка ответов (вкладка «История»)</h3>
           <p>Все отправленные команды и полученные ответы от трекеров группируются по номерам телефонов. Для быстрого поиска введите часть номера (в любом формате: <code>+7</code>, <code>8</code> или последние 4 цифры) или слово из текста в верхнюю строку поиска — если найден 1 номер, его диалог раскроется сам.</p>
           <ul class="guide-list">
-            <li><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> (зелёная карточка) — команда успешно передана на отправку.</li>
+            <li><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> (зелёная карточка) — команда отправлена. Рядом отображается статус ответа от трекера:
+              <span class="reply-badge reply-badge--replied">✓ Ответил</span>,
+              <span class="reply-badge reply-badge--delivered-no-reply">✓✓ Доставлено · Нет ответа</span> (SMS дошла до трекера, но он молчит),
+              <span class="reply-badge reply-badge--no-reply">⏳ Нет ответа</span> (отправлено, ждём доставку и ответ).
+            </li>
             <li><span class="history-dir-badge history-dir-badge--in">← Входящее</span> (синяя карточка) — ответ, полученный от трекера.</li>
             <li><span class="guide-err-badge">Ошибка</span> (красная карточка) — сбой доставки SMS на стороне шлюза.</li>
+            <li><b>Фильтры вверху вкладки:</b> переключайтесь между <b>«Все»</b>, <b>«Нет ответа (N)»</b> и <b>«Доставлено без ответа (N)»</b>, чтобы быстро находить молчащие трекеры.</li>
+            <li><b>Цветовые метки телефонов-шлюзов:</b> если в настройках добавлено 2 или более телефонов, у сообщений автоматически появляются цветные бейджи (например, <span class="gw-badge gw-color-0">📱 Рабочий</span>, <span class="gw-badge gw-color-1">📱 Личный</span>) и цветная полоса справа.</li>
             <li><b>«↻ Обновить журнал»</b> — выгружает все входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений.</li>
             <li><b>«В конструктор»</b> — сразу подставляет этот номер в конструктор; <b>«Очистить журнал»</b> — удаляет историю только в локальном кэше вашего браузера.</li>
           </ul>

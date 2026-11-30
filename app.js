@@ -25,6 +25,7 @@ const state = {
   gatewaySending: false,
   gatewayChecking: false,
   historySyncing: false,
+  historyFilter: "all",
   gatewayStatus: { text: "", tone: "neutral" },
   inboxMessages: [],
   inboxPollTimer: null,
@@ -995,21 +996,164 @@ function groupHistoryByPhone(history = [], query = "") {
   return groups;
 }
 
+function normalizePhoneLast10(phone = "") {
+  const digits = String(phone).replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function annotateHistoryReplyStates(history = []) {
+  const annotations = new Map();
+  const byLast10 = new Map();
+
+  history.forEach((item) => {
+    const key = normalizePhoneLast10(item.phone);
+    if (!byLast10.has(key)) byLast10.set(key, []);
+    byLast10.get(key).push(item);
+  });
+
+  const toMs = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : t;
+  };
+
+  byLast10.forEach((items) => {
+    const chrono = [...items].sort((a, b) => toMs(a.timestamp) - toMs(b.timestamp));
+    const outs = chrono.filter((item) => item.direction === "out");
+    const ins = chrono.filter((item) => item.direction === "in");
+
+    outs.forEach((outItem, idx) => {
+      const outMs = toMs(outItem.timestamp);
+      const nextOutMs = idx + 1 < outs.length ? toMs(outs[idx + 1].timestamp) : Infinity;
+      const statusText = String(outItem.status || "");
+
+      if (/failed|ошиб/i.test(statusText)) {
+        annotations.set(outItem, {
+          replyState: "error",
+          replyBadge: "Ошибка доставки",
+          badgeClass: "reply-badge--error",
+        });
+        return;
+      }
+
+      const hasReply = ins.some((inItem) => {
+        const inMs = toMs(inItem.timestamp);
+        return inMs >= outMs && inMs < nextOutMs;
+      });
+
+      if (hasReply) {
+        annotations.set(outItem, {
+          replyState: "replied",
+          replyBadge: "✓ Ответил",
+          badgeClass: "reply-badge--replied",
+        });
+      } else if (/delivered|доставлено/i.test(statusText)) {
+        annotations.set(outItem, {
+          replyState: "delivered_no_reply",
+          replyBadge: "✓✓ Доставлено · Нет ответа",
+          badgeClass: "reply-badge--delivered-no-reply",
+        });
+      } else {
+        annotations.set(outItem, {
+          replyState: "no_reply",
+          replyBadge: "⏳ Нет ответа",
+          badgeClass: "reply-badge--no-reply",
+        });
+      }
+    });
+  });
+
+  return annotations;
+}
+
+function getPhoneReplyHintMap(history = []) {
+  const annotations = annotateHistoryReplyStates(history);
+  const hints = new Map();
+  const toMs = (ts) => {
+    const t = ts ? new Date(ts).getTime() : 0;
+    return Number.isNaN(t) ? 0 : t;
+  };
+  const sortedOut = history
+    .filter((item) => item.direction === "out")
+    .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp));
+
+  sortedOut.forEach((outItem) => {
+    const last10 = normalizePhoneLast10(outItem.phone);
+    if (!last10 || hints.has(last10)) return;
+    const info = annotations.get(outItem);
+    if (!info) return;
+    if (info.replyState === "delivered_no_reply") {
+      hints.set(last10, " — доставлено, нет ответа");
+    } else if (info.replyState === "no_reply") {
+      hints.set(last10, " — нет ответа");
+    } else {
+      hints.set(last10, "");
+    }
+  });
+  return hints;
+}
+
+function getGatewayVisualInfo(item) {
+  const profiles = state.gateway?.profiles || [];
+  if (profiles.length < 2) return null;
+  let idx = -1;
+  if (item.gatewayProfileId) {
+    idx = profiles.findIndex((p) => p.id === item.gatewayProfileId);
+  }
+  if (idx < 0 && item.gatewayName) {
+    idx = profiles.findIndex((p) => p.name === item.gatewayName);
+  }
+  if (idx < 0) return null;
+  const colorIdx = idx % 4;
+  return {
+    name: profiles[idx].name || item.gatewayName,
+    colorIdx,
+  };
+}
+
 function renderHistoryView(panel, query = "") {
   const allHistory = state.gateway?.history || [];
-  const groups = groupHistoryByPhone(allHistory, query);
+  const annotations = annotateHistoryReplyStates(allHistory);
+  const allGroups = groupHistoryByPhone(allHistory, query);
+
+  const getGroupLatestOutState = (group) => {
+    const latestOut = group.items.find((item) => item.direction === "out");
+    return latestOut ? annotations.get(latestOut)?.replyState || "" : "";
+  };
+
+  const noReplyCount = allGroups.filter((g) => {
+    const st = getGroupLatestOutState(g);
+    return st === "no_reply" || st === "delivered_no_reply";
+  }).length;
+  const deliveredNoReplyCount = allGroups.filter((g) => getGroupLatestOutState(g) === "delivered_no_reply").length;
+
+  const groups = allGroups.filter((g) => {
+    if (state.historyFilter === "no_reply") {
+      const st = getGroupLatestOutState(g);
+      return st === "no_reply" || st === "delivered_no_reply";
+    }
+    if (state.historyFilter === "delivered_no_reply") {
+      return getGroupLatestOutState(g) === "delivered_no_reply";
+    }
+    return true;
+  });
+
   const autoOpenSingle = groups.length === 1;
 
   panel.innerHTML = `<div class="section-heading">
       <div>
         <h2>История отправок и ответов</h2>
-        <p>${allHistory.length ? `Номеров: ${groups.length} · Записей в журнале: ${allHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
+        <p>${allHistory.length ? `Номеров: ${allGroups.length} · Записей в журнале: ${allHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
       </div>
       <div class="history-header-actions">
         <button type="button" id="history-refresh-btn" class="button button-secondary" data-action="refresh-history" ${state.historySyncing ? "disabled" : ""}>${state.historySyncing ? "Обновляю…" : "↻ Обновить журнал"}</button>
         <button type="button" class="button button-secondary danger-text" data-action="clear-history" ${allHistory.length ? "" : "disabled"}>Очистить журнал</button>
       </div>
     </div>
+    ${allHistory.length ? `<div class="history-filters" role="group" aria-label="Фильтры по статусу ответа">
+      <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "all" ? "active" : ""}" data-action="history-filter" data-filter="all">Все (${allGroups.length})</button>
+      <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "no_reply" ? "active" : ""}" data-action="history-filter" data-filter="no_reply">Нет ответа (${noReplyCount})</button>
+      <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "delivered_no_reply" ? "active" : ""}" data-action="history-filter" data-filter="delivered_no_reply">Доставлено без ответа (${deliveredNoReplyCount})</button>
+    </div>` : ""}
     ${groups.length ? `<div class="history-list">${groups.map((group) => `
       <details class="history-card" ${autoOpenSingle ? "open" : ""}>
         <summary class="history-summary">
@@ -1025,21 +1169,30 @@ function renderHistoryView(panel, query = "") {
         <div class="history-messages">
           ${group.items.map((item) => {
             const isIn = item.direction === "in";
-            const isErr = !isIn && /ошиб|err/i.test(String(item.status || ""));
+            const info = !isIn ? annotations.get(item) : null;
+            const isErr = info?.replyState === "error" || (!isIn && /ошиб|failed|err/i.test(String(item.status || "")));
             const dirClass = isIn ? "history-msg--in" : "history-msg--out";
             const errClass = isErr ? " history-msg--err" : "";
             const badgeClass = isIn ? "history-dir-badge--in" : "history-dir-badge--out";
             const badgeLabel = isIn ? "← Входящее" : "→ Исходящее";
-            return `<article class="ctor-history-item ${dirClass}${errClass}">
+            const replyHtml = info
+              ? `<span class="reply-badge ${info.badgeClass}">${escapeHtml(info.replyBadge)}</span>`
+              : "";
+            const gwVisual = getGatewayVisualInfo(item);
+            const gwClass = gwVisual ? ` history-msg-gw-${gwVisual.colorIdx}` : "";
+            const gwBadgeHtml = gwVisual
+              ? `<span class="gw-badge gw-color-${gwVisual.colorIdx}">📱 ${escapeHtml(gwVisual.name)}</span>`
+              : "";
+            return `<article class="ctor-history-item ${dirClass}${errClass}${gwClass}">
               <div class="ctor-history-meta">
-                <span><span class="history-dir-badge ${badgeClass}">${badgeLabel}</span> ${escapeHtml(formatGatewayTime(item.timestamp))} · SIM ${escapeHtml(String(item.simNumber || 2))}${item.gatewayName ? ` · ${escapeHtml(item.gatewayName)}` : ""}</span>
+                <span><span class="history-dir-badge ${badgeClass}">${badgeLabel}</span>${replyHtml}${gwBadgeHtml} · ${escapeHtml(formatGatewayTime(item.timestamp))} · SIM ${escapeHtml(String(item.simNumber || 2))}</span>
                 <button type="button" class="text-button" data-action="copy-inbox-text" data-text="${escapeHtml(item.text || "")}">Копировать</button>
               </div>
               <p class="ctor-history-text">${escapeHtml(item.text || "")}</p>
             </article>`;
           }).join("")}
         </div>
-      </details>`).join("")}</div>` : `<div class="empty-inline">${query ? "По вашему запросу записи в истории не найдены." : "Отправьте SMS или проверьте входящие в конструкторе — история появится здесь."}</div>`}`;
+      </details>`).join("")}</div>` : `<div class="empty-inline">${query || state.historyFilter !== "all" ? "По текущему фильтру записи в истории не найдены." : "Отправьте SMS или проверьте входящие в конструкторе — история появится здесь."}</div>`}`;
 }
 
 function updateRecentPhonesSelect(currentValue = "") {
@@ -1047,10 +1200,12 @@ function updateRecentPhonesSelect(currentValue = "") {
   if (!select) return;
   const recentPhones = state.gateway?.recentPhones || [];
   const currentDigits = normalizePhoneDigits(currentValue);
+  const hints = getPhoneReplyHintMap(state.gateway?.history || []);
   select.disabled = !recentPhones.length;
-  select.innerHTML = `<option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>${recentPhones.map((p) =>
-    `<option value="${escapeHtml(p)}" ${currentDigits && normalizePhoneDigits(p) === currentDigits ? "selected" : ""}>${escapeHtml(p)}</option>`,
-  ).join("")}`;
+  select.innerHTML = `<option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>${recentPhones.map((p) => {
+    const hint = hints.get(normalizePhoneLast10(p)) || "";
+    return `<option value="${escapeHtml(p)}" ${currentDigits && normalizePhoneDigits(p) === currentDigits ? "selected" : ""}>${escapeHtml(p + hint)}</option>`;
+  }).join("")}`;
 }
 
 function updateGatewayUi() {
@@ -1155,12 +1310,15 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
       if (!targetDigits || normalizePhoneDigits(msg.from) === targetDigits) {
         appendGatewayHistory({
           id: msg.id,
+          messageId: msg.messageId || "",
           direction: "in",
           phone: msg.from,
           text: msg.text,
           timestamp: msg.receivedAt || new Date().toISOString(),
           simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
           status: "Получено",
+          gatewayName: profile.name,
+          gatewayProfileId: profile.id,
         });
       }
     });
@@ -1362,6 +1520,10 @@ async function syncHistoryFromGateways() {
     }
 
     fetchedInboxAll.forEach((msg) => {
+      const msgLast10 = normalizePhoneLast10(msg.from);
+      const matchingOut = (state.gateway?.history || []).find(
+        (h) => h.direction === "out" && normalizePhoneLast10(h.phone) === msgLast10 && (h.gatewayProfileId || h.gatewayName),
+      );
       const inserted = appendGatewayHistory({
         id: msg.id,
         messageId: msg.messageId || "",
@@ -1371,6 +1533,8 @@ async function syncHistoryFromGateways() {
         timestamp: msg.receivedAt || new Date().toISOString(),
         simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
         status: "Получено",
+        gatewayName: matchingOut?.gatewayName || "",
+        gatewayProfileId: matchingOut?.gatewayProfileId || "",
       }, { persist: false });
       if (inserted) addedCount += 1;
     });
@@ -1508,6 +1672,7 @@ function renderConstructor(panel, models, activeModel, commands) {
     : "";
   const smsHref = `sms:${simValue.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
   const recentPhones = state.gateway?.recentPhones || [];
+  const phoneHints = getPhoneReplyHintMap(state.gateway?.history || []);
   const gatewayProfiles = state.gateway?.profiles || [createDefaultGatewayProfile(1)];
   const activeGateway = getActiveGatewayProfile();
   const activeSimSlot = Number(state.ctorSimSlot ?? activeGateway.simNumber ?? 2) === 1 ? 1 : 2;
@@ -1605,7 +1770,10 @@ function renderConstructor(panel, models, activeModel, commands) {
             <label class="ctor-field">Недавние номера
               <select id="ctor-phone-history-select" ${recentPhones.length ? "" : "disabled"}>
                 <option value="">${recentPhones.length ? "Выбрать номер…" : "История пуста"}</option>
-                ${recentPhones.map((p) => `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) && normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p)}</option>`).join("")}
+                ${recentPhones.map((p) => {
+                  const hint = phoneHints.get(normalizePhoneLast10(p)) || "";
+                  return `<option value="${escapeHtml(p)}" ${normalizePhoneDigits(p) && normalizePhoneDigits(p) === normalizePhoneDigits(simValue) ? "selected" : ""}>${escapeHtml(p + hint)}</option>`;
+                }).join("")}
               </select>
             </label>
           </div>
@@ -2877,6 +3045,10 @@ document.addEventListener("click", async (event) => {
     }
     if (action === "refresh-history") {
       await syncHistoryFromGateways();
+    }
+    if (action === "history-filter") {
+      state.historyFilter = button.dataset.filter || "all";
+      render();
     }
     if (action === "history-to-constructor") {
       event.preventDefault();
