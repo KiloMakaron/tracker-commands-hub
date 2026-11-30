@@ -124,11 +124,34 @@ function unmarkModelDeleted(brand, model) {
   }
 }
 
+function normalizeProfileSimPhones(overrides = {}) {
+  const candidates = [];
+  if (Array.isArray(overrides.simPhones)) candidates.push(...overrides.simPhones);
+  if (typeof overrides.simPhone === "string") candidates.push(overrides.simPhone);
+  if (typeof overrides.simPhone1 === "string") candidates.push(overrides.simPhone1);
+  if (typeof overrides.simPhone2 === "string") candidates.push(overrides.simPhone2);
+
+  const unique = [];
+  const seen = new Set();
+  candidates.forEach((raw) => {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return;
+    const normalized = normalizePhoneForSend(trimmed) || trimmed;
+    const key = normalizePhoneLast10(normalized) || normalized;
+    if (seen.has(key)) return;
+    seen.add(key);
+    unique.push(normalized);
+  });
+  return unique;
+}
+
 function createDefaultGatewayProfile(index = 1, overrides = {}) {
+  const simPhones = normalizeProfileSimPhones(overrides);
   return {
     id: String(overrides.id || `phone-${index}`),
     name: typeof overrides.name === "string" && overrides.name.trim() ? overrides.name.trim() : `Телефон ${index}`,
-    simPhone: typeof overrides.simPhone === "string" ? overrides.simPhone.trim() : "",
+    simPhones,
+    simPhone: simPhones[0] || "",
     proxyUrl: typeof overrides.proxyUrl === "string" && overrides.proxyUrl.trim()
       ? overrides.proxyUrl.trim().replace(/\/+$/, "")
       : DEFAULT_SMS_PROXY_URL,
@@ -1552,7 +1575,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       status: sentMeta?.state ? String(sentMeta.state) : `Отправлено (HTTP ${response.status})`,
       gatewayName: profile.name,
       gatewayProfileId: profile.id,
-      gatewaySimPhone: profile.simPhone || "",
+      gatewaySimPhone: profile.simPhones?.[0] || profile.simPhone || "",
     });
     state.gatewaySending = false;
     toast(`SMS отправлено (${profile.name}, SIM ${chosenSim}) на ${normalizedPhone}.`);
@@ -1615,8 +1638,17 @@ async function syncHistoryFromGateways() {
 
     fetchedInboxAll.forEach((msg) => {
       const toLast10 = normalizePhoneLast10(msg.to);
+      let matchedSimFromProfile = "";
       const bySimPhone = toLast10
-        ? profiles.find((p) => p.simPhone && normalizePhoneLast10(p.simPhone) === toLast10)
+        ? profiles.find((p) => {
+          const phonesList = p.simPhones?.length ? p.simPhones : (p.simPhone ? [p.simPhone] : []);
+          const hit = phonesList.find((sp) => normalizePhoneLast10(sp) === toLast10);
+          if (hit) {
+            matchedSimFromProfile = hit;
+            return true;
+          }
+          return false;
+        })
         : null;
       const byServerIdentity = profiles.find((p) => (
         (msg.login && p.username === msg.login)
@@ -1635,7 +1667,12 @@ async function syncHistoryFromGateways() {
 
       const resolvedProfileId = matchedProfile?.id || msg.gatewayId || matchingOut?.gatewayProfileId || "";
       const resolvedGatewayName = matchedProfile?.name || msg.gatewayName || matchingOut?.gatewayName || "";
-      const resolvedSimPhone = matchedProfile?.simPhone || matchingOut?.gatewaySimPhone || "";
+      const resolvedSimPhone = matchedSimFromProfile
+        || (msg.to && toLast10 ? (normalizePhoneForSend(msg.to) || msg.to) : "")
+        || matchedProfile?.simPhones?.[0]
+        || matchedProfile?.simPhone
+        || matchingOut?.gatewaySimPhone
+        || "";
 
       const inserted = appendGatewayHistory({
         id: msg.id,
@@ -3202,6 +3239,22 @@ document.addEventListener("click", (event) => {
 
 let editingGatewayProfileId = "";
 
+function createGatewaySimPhoneRow(value = "") {
+  const row = document.createElement("div");
+  row.className = "gateway-sim-phone-row";
+  row.innerHTML = `<input type="tel" inputmode="tel" class="gateway-sim-phone-item" maxlength="32" value="${escapeHtml(value)}" placeholder="+79001234567">
+    <button type="button" class="icon-button remove-sim-phone-btn" title="Удалить номер" aria-label="Удалить номер">×</button>`;
+  return row;
+}
+
+function renderGatewaySimPhonesList(phones = []) {
+  const listEl = $("#gateway-sim-phones-list");
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  const items = Array.isArray(phones) && phones.length ? phones : [""];
+  items.forEach((phone) => listEl.appendChild(createGatewaySimPhoneRow(phone)));
+}
+
 function fillGatewayFormProfile(profileId) {
   const gw = state.gateway || loadGatewaySettings();
   const profiles = gw.profiles || [createDefaultGatewayProfile(1)];
@@ -3223,7 +3276,7 @@ function fillGatewayFormProfile(profileId) {
   if (deleteBtn) deleteBtn.disabled = profiles.length <= 1;
 
   form.elements.profileName.value = profile.name || "";
-  if (form.elements.simPhone) form.elements.simPhone.value = profile.simPhone || "";
+  renderGatewaySimPhonesList(normalizeProfileSimPhones(profile));
   form.elements.proxyUrl.value = profile.proxyUrl || DEFAULT_SMS_PROXY_URL;
   form.elements.username.value = profile.username || "";
   form.elements.password.value = profile.password || "";
@@ -3324,14 +3377,44 @@ if (clearGatewayCredsBtn) {
   });
 }
 
+const addGatewaySimPhoneBtn = $("#add-gateway-sim-phone-btn");
+if (addGatewaySimPhoneBtn) {
+  addGatewaySimPhoneBtn.addEventListener("click", () => {
+    const listEl = $("#gateway-sim-phones-list");
+    if (!listEl) return;
+    const row = createGatewaySimPhoneRow("");
+    listEl.appendChild(row);
+    row.querySelector(".gateway-sim-phone-item")?.focus();
+  });
+}
+
+const gatewaySimPhonesList = $("#gateway-sim-phones-list");
+if (gatewaySimPhonesList) {
+  gatewaySimPhonesList.addEventListener("click", (event) => {
+    const removeBtn = event.target.closest(".remove-sim-phone-btn");
+    if (!removeBtn) return;
+    const row = removeBtn.closest(".gateway-sim-phone-row");
+    if (!row) return;
+    if (gatewaySimPhonesList.querySelectorAll(".gateway-sim-phone-row").length <= 1) {
+      const input = row.querySelector(".gateway-sim-phone-item");
+      if (input) {
+        input.value = "";
+        input.focus();
+      }
+      return;
+    }
+    row.remove();
+  });
+}
+
 const smsGatewayForm = $("#sms-gateway-form");
 if (smsGatewayForm) {
   smsGatewayForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(smsGatewayForm));
     const profileName = String(data.profileName || "").trim() || "Телефон";
-    const rawSimPhone = String(data.simPhone || "").trim();
-    const simPhone = rawSimPhone ? (normalizePhoneForSend(rawSimPhone) || rawSimPhone) : "";
+    const rawSimPhones = $$(".gateway-sim-phone-item", smsGatewayForm).map((input) => input.value);
+    const simPhones = normalizeProfileSimPhones({ simPhones: rawSimPhones });
     const proxyUrl = String(data.proxyUrl || "").trim().replace(/\/+$/, "");
     const username = String(data.username || "").trim();
     const password = String(data.password || "");
@@ -3344,7 +3427,7 @@ if (smsGatewayForm) {
     const updatedProfile = createDefaultGatewayProfile(1, {
       id: editingGatewayProfileId || gw.activeProfileId,
       name: profileName,
-      simPhone,
+      simPhones,
       proxyUrl,
       username,
       password,

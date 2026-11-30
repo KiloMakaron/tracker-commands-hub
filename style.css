@@ -882,6 +882,34 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   padding: 0 12px;
   font-size: 13px;
 }
+.gateway-sim-phones-block {
+  display: grid;
+  gap: 6px;
+}
+.gateway-field-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gateway-sim-phones-list {
+  display: grid;
+  gap: 8px;
+}
+.gateway-sim-phone-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.gateway-sim-phone-row .icon-button {
+  min-width: 40px;
+  min-height: 40px;
+}
+.add-sim-phone-btn {
+  justify-self: start;
+  padding: 4px 2px;
+  font-size: 13px;
+}
 .model-input-row {
   display: grid;
   grid-template-columns: 1fr auto;
