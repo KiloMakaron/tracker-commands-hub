@@ -255,6 +255,48 @@ function resolveGatewayBinding(item = {}, fallbackProfile = null) {
   };
 }
 
+function normalizeCtorContext(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const ctx = {
+    brand: String(raw.brand || "").trim(),
+    model: String(raw.model || "").trim(),
+    modelKey: String(raw.modelKey || "").trim(),
+    deviceId: raw.deviceId !== undefined && raw.deviceId !== null ? String(raw.deviceId).trim() : "",
+    serverId: raw.serverId !== undefined && raw.serverId !== null ? String(raw.serverId).trim() : "",
+    port: raw.port !== undefined && raw.port !== null ? String(raw.port) : "",
+    password: raw.password !== undefined && raw.password !== null ? String(raw.password) : "",
+    commandId: raw.commandId !== undefined && raw.commandId !== null ? String(raw.commandId).trim() : "",
+    customText: raw.customText !== undefined && raw.customText !== null ? String(raw.customText) : "",
+    simSlot: Number(raw.simSlot) === 1 ? 1 : (Number(raw.simSlot) === 2 ? 2 : null),
+  };
+  const hasAny = Boolean(ctx.brand || ctx.model || ctx.modelKey || ctx.deviceId || ctx.commandId || ctx.customText);
+  return hasAny ? ctx : null;
+}
+
+function captureConstructorContext(simSlotOverride = null) {
+  if (!state.selectedBrand) return null;
+  const models = getBrandModels(state.selectedBrand);
+  const activeModel = models.find((m) => m.key === state.ctorModelKey) || models[0] || null;
+  const preset = selectedPreset();
+  const portEl = $("#ctor-port-input");
+  const passEl = $("#ctor-pass-input");
+  const chosenSim = Number(simSlotOverride ?? $("#ctor-gateway-sim")?.value ?? state.ctorSimSlot ?? getActiveGatewayProfile().simNumber ?? 2) === 1 ? 1 : 2;
+  const portVal = portEl ? portEl.value : (state.ctorPortOverride !== null ? state.ctorPortOverride : resolvePortForDevice(preset, activeModel));
+  const passVal = passEl ? passEl.value : (state.ctorPassOverride !== null ? state.ctorPassOverride : resolvePasswordValue(preset?.variables?.pass || preset?.variables?.pin || "", activeModel, preset));
+  return normalizeCtorContext({
+    brand: state.selectedBrand || "",
+    model: activeModel?.label || "",
+    modelKey: activeModel?.key || state.ctorModelKey || "",
+    deviceId: activeModel?.dbDeviceId || "",
+    serverId: preset?.id !== undefined && preset?.id !== null ? String(preset.id) : String(state.activePresetId || ""),
+    port: portVal ?? "",
+    password: passVal ?? "",
+    commandId: state.ctorCustomOpen ? "" : String(state.ctorCommandId || ""),
+    customText: state.ctorCustomOpen ? String(state.ctorCustomText || "") : "",
+    simSlot: chosenSim,
+  });
+}
+
 function deduplicateGatewayHistory(history = []) {
   const toSec = (ts) => {
     const t = ts ? new Date(ts).getTime() : 0;
@@ -277,6 +319,7 @@ function deduplicateGatewayHistory(history = []) {
     if (!target.gatewaySimPhone && src.gatewaySimPhone) target.gatewaySimPhone = src.gatewaySimPhone;
     if (!target.gatewaySimOperator && src.gatewaySimOperator) target.gatewaySimOperator = src.gatewaySimOperator;
     if (!target.messageId && src.messageId) target.messageId = src.messageId;
+    if (!target.ctorContext && src.ctorContext) target.ctorContext = normalizeCtorContext(src.ctorContext);
   };
 
   sorted.forEach((rawItem) => {
@@ -384,6 +427,7 @@ function saveGatewaySettings() {
       gatewayLogin: String(item.gatewayLogin || ""),
       gatewayDeviceId: String(item.gatewayDeviceId || ""),
       gatewaySimPhone: String(item.gatewaySimPhone || ""),
+      ...(normalizeCtorContext(item.ctorContext) ? { ctorContext: normalizeCtorContext(item.ctorContext) } : {}),
     }));
   const saved = safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify({
     activeProfileId,
@@ -533,6 +577,13 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
     if (!existing.messageId && entry.messageId) {
       existing.messageId = entry.messageId;
       updated = true;
+    }
+    if (!existing.ctorContext && entry.ctorContext) {
+      const normalizedCtx = normalizeCtorContext(entry.ctorContext);
+      if (normalizedCtx) {
+        existing.ctorContext = normalizedCtx;
+        updated = true;
+      }
     }
     if (entry.direction === "out" && entry.status) {
       const nextIsFinal = /delivered|failed|ошиб/i.test(String(entry.status));
@@ -1584,6 +1635,7 @@ function normalizeInboxPayload(payload) {
       deviceId: String(item?.deviceId || item?.device_id || ""),
       gatewayId: String(item?.gatewayId || item?.deviceId || item?.device_id || ""),
       gatewayName: String(item?.gatewayName || item?.deviceName || item?.phone || "").trim(),
+      ctorContext: normalizeCtorContext(item?.ctorContext),
     };
   });
   return deduplicateInboxMessages(mapped);
@@ -1847,6 +1899,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
     safeStorageSet("tracker-hub-sim", normalizedPhone);
     if ($("#ctor-sim-input")) $("#ctor-sim-input").value = normalizedPhone;
     addRecentPhone(normalizedPhone);
+    const ctorContext = captureConstructorContext(chosenSim);
     const outEntry = {
       id: parsedMeta.id ? `out_${parsedMeta.id}` : `out_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       messageId: parsedMeta.id,
@@ -1860,6 +1913,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       gatewayProfileId: profile.id,
       gatewayLogin: profile.username || "",
       gatewayDeviceId: getDeviceIdForProfile(profile),
+      ...(ctorContext ? { ctorContext } : {}),
     };
     appendGatewayHistory(outEntry);
     pushOutboxToServer(profile, outEntry);
@@ -1881,6 +1935,7 @@ async function pushOutboxToServer(profile, entry) {
   const outboxUrl = /\/sms-proxy$/i.test(baseUrl)
     ? baseUrl.replace(/\/sms-proxy$/i, "/sms-outbox")
     : `${baseUrl}/outbox`;
+  const ctorContext = normalizeCtorContext(entry.ctorContext);
   try {
     await fetch(outboxUrl, {
       method: "POST",
@@ -1899,6 +1954,7 @@ async function pushOutboxToServer(profile, entry) {
         simNumber: Number(entry.simNumber) === 1 ? 1 : 2,
         status: entry.status || "Sent",
         receivedAt: entry.timestamp || new Date().toISOString(),
+        ...(ctorContext ? { ctorContext } : {}),
       }),
     });
   } catch { /* фоновая отправка на сервер не должна блокировать UI */ }
@@ -2013,6 +2069,7 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
         gatewayProfileId: resolved.gatewayProfileId,
         gatewayLogin: resolved.gatewayLogin,
         gatewayDeviceId: resolved.gatewayDeviceId,
+        ...(msg.ctorContext ? { ctorContext: msg.ctorContext } : {}),
       }, { persist: false });
       if (inserted) addedCount += 1;
     });
@@ -3585,10 +3642,98 @@ document.addEventListener("click", async (event) => {
       event.stopPropagation();
       const phone = normalizePhoneForSend(button.dataset.phone || "") || button.dataset.phone || "";
       if (phone) safeStorageSet("tracker-hub-sim", phone);
+
+      const targetLast10 = normalizePhoneLast10(phone);
+      const toMs = (ts) => {
+        const t = ts ? new Date(ts).getTime() : 0;
+        return Number.isNaN(t) ? 0 : t;
+      };
+      const phoneItems = [...(state.gateway?.history || [])]
+        .filter((item) => {
+          if (targetLast10.length >= 10) return normalizePhoneLast10(item.phone) === targetLast10;
+          return String(item.phone || "").trim() === String(button.dataset.phone || "").trim();
+        })
+        .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp));
+
+      const latestOutWithCtx = phoneItems.find((item) => item.direction === "out" && normalizeCtorContext(item.ctorContext));
+      const latestWithGateway = latestOutWithCtx
+        || phoneItems.find((item) => {
+          const b = resolveGatewayBinding(item);
+          return Boolean(b.profile);
+        })
+        || phoneItems[0]
+        || null;
+
+      if (latestWithGateway) {
+        const resolvedGw = resolveGatewayBinding(latestWithGateway);
+        if (resolvedGw.profile && state.gateway) {
+          state.gateway.activeProfileId = resolvedGw.profile.id;
+          saveGatewaySettings();
+        }
+      }
+
+      const ctx = latestOutWithCtx ? normalizeCtorContext(latestOutWithCtx.ctorContext) : null;
+      let restoredFullContext = false;
+      if (ctx) {
+        const availableBrands = getBrandsList(true);
+        const allBrands = getBrandsList(false);
+        const targetBrand = availableBrands.find((b) => b === ctx.brand)
+          || allBrands.find((b) => b === ctx.brand)
+          || "";
+        if (targetBrand) {
+          state.selectedBrand = targetBrand;
+          const brandModels = getBrandModels(targetBrand);
+          const matchedModel = brandModels.find((m) => ctx.modelKey && m.key === ctx.modelKey)
+            || brandModels.find((m) => ctx.deviceId && String(m.dbDeviceId) === String(ctx.deviceId))
+            || brandModels.find((m) => ctx.model && m.label === ctx.model)
+            || brandModels[0]
+            || null;
+          state.ctorModelKey = matchedModel ? matchedModel.key : "";
+
+          if (ctx.serverId) {
+            const matchedPreset = state.presets.find((p) => String(p.id) === String(ctx.serverId));
+            if (matchedPreset) {
+              state.activePresetId = String(matchedPreset.id);
+              safeStorageSet("tracker-hub-preset", state.activePresetId);
+            }
+          }
+          const activePresetObj = selectedPreset();
+          const defaultPort = matchedModel ? resolvePortForDevice(activePresetObj, matchedModel) : "";
+          state.ctorPortOverride = ctx.port !== "" && String(ctx.port) !== String(defaultPort)
+            ? String(ctx.port)
+            : null;
+
+          const defaultPass = matchedModel
+            ? resolvePasswordValue(activePresetObj?.variables?.pass || activePresetObj?.variables?.pin || "", matchedModel, activePresetObj)
+            : "";
+          state.ctorPassOverride = ctx.password !== "" && String(ctx.password) !== String(defaultPass)
+            ? String(ctx.password)
+            : null;
+
+          if (ctx.customText) {
+            state.ctorCustomOpen = true;
+            state.ctorCustomText = ctx.customText;
+            state.ctorCommandId = "";
+          } else if (ctx.commandId) {
+            state.ctorCustomOpen = false;
+            state.ctorCommandId = String(ctx.commandId);
+          }
+          restoredFullContext = true;
+        }
+        if (ctx.simSlot === 1 || ctx.simSlot === 2) {
+          state.ctorSimSlot = ctx.simSlot;
+        }
+      } else if (latestWithGateway && (Number(latestWithGateway.simNumber) === 1 || Number(latestWithGateway.simNumber) === 2)) {
+        state.ctorSimSlot = Number(latestWithGateway.simNumber);
+      }
+
+      persistDatabase();
       state.view = "constructor";
       $("#search").value = "";
       render();
-      toast(`Номер ${phone} подставлен в конструктор.`);
+      toast(restoredFullContext
+        ? `Параметры и номер ${phone} восстановлены в конструкторе.`
+        : `Номер ${phone} подставлен в конструктор.`);
     }
     if (action === "delete-history-phone") {
       event.preventDefault();
