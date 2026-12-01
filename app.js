@@ -275,7 +275,7 @@ function normalizeCtorContext(raw) {
 
 function captureConstructorContext(simSlotOverride = null) {
   if (!state.selectedBrand) return null;
-  const models = getBrandModels(state.selectedBrand);
+  const models = getModelsForBrand(state.selectedBrand);
   const activeModel = models.find((m) => m.key === state.ctorModelKey) || models[0] || null;
   const preset = selectedPreset();
   const portEl = $("#ctor-port-input");
@@ -3673,16 +3673,13 @@ document.addEventListener("click", async (event) => {
       }
 
       const ctx = latestOutWithCtx ? normalizeCtorContext(latestOutWithCtx.ctorContext) : null;
+      const availableBrands = getBrandsList(true);
       let restoredFullContext = false;
       if (ctx) {
-        const availableBrands = getBrandsList(true);
-        const allBrands = getBrandsList(false);
-        const targetBrand = availableBrands.find((b) => b === ctx.brand)
-          || allBrands.find((b) => b === ctx.brand)
-          || "";
-        if (targetBrand) {
+        const targetBrand = availableBrands.find((b) => b === ctx.brand) || "";
+        const brandModels = targetBrand ? getModelsForBrand(targetBrand, true) : [];
+        if (targetBrand && brandModels.length) {
           state.selectedBrand = targetBrand;
-          const brandModels = getBrandModels(targetBrand);
           const matchedModel = brandModels.find((m) => ctx.modelKey && m.key === ctx.modelKey)
             || brandModels.find((m) => ctx.deviceId && String(m.dbDeviceId) === String(ctx.deviceId))
             || brandModels.find((m) => ctx.model && m.label === ctx.model)
@@ -3727,10 +3724,25 @@ document.addEventListener("click", async (event) => {
         state.ctorSimSlot = Number(latestWithGateway.simNumber);
       }
 
-      persistDatabase();
+      if (!restoredFullContext) {
+        const currentValid = state.selectedBrand && getModelsForBrand(state.selectedBrand, true).length > 0;
+        if (!currentValid) {
+          const fallbackBrand = availableBrands[0] || "";
+          state.selectedBrand = fallbackBrand;
+          const fallbackModels = fallbackBrand ? getModelsForBrand(fallbackBrand, true) : [];
+          state.ctorModelKey = fallbackModels[0]?.key || "";
+          state.ctorCommandId = "";
+          state.ctorPortOverride = null;
+          state.ctorPassOverride = null;
+          state.ctorCustomOpen = false;
+        }
+      }
+
       state.view = "constructor";
-      $("#search").value = "";
+      if ($("#search")) $("#search").value = "";
+      persistDatabase();
       render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
       toast(restoredFullContext
         ? `Параметры и номер ${phone} восстановлены в конструкторе.`
         : `Номер ${phone} подставлен в конструктор.`);
