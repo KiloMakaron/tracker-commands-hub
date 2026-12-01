@@ -265,8 +265,8 @@
         <section class="guide-section" id="guide-sec-2">
           <h3><span class="ctor-step-badge">2</span> Управление командами (вкладка «Команды»)</h3>
           <ul class="guide-list">
-            <li><b>Поиск и фильтр брендов:</b> используйте верхнюю строку поиска (или <code>Ctrl + K</code>) и фильтр по бренду. Вверху списка брендов отображается группа <b>«В конструкторе»</b>, ниже — <b>«Остальные в базе»</b>.</li>
-            <li><b>Добавление и правка:</b> нажмите <b>«＋ Добавить команду»</b> для создания новой, <b>«✎ Изменить»</b> для редактирования шаблона или <b>«🗑 Удалить»</b> для удаления.</li>
+            <li><b>Приоритет устройств из конструктора:</b> вверху списка команд и в фильтре брендов сначала идут устройства с включённой галочкой <b>«В конструкторе»</b>, а ниже — группа <b>«Остальные в базе»</b>. Для быстрого поиска используйте верхнюю строку поиска (или <code>Ctrl + K</code>).</li>
+            <li><b>Добавление и правка:</b> нажмите <b>«＋ Добавить команду»</b> для создания новой, <b>«✎ Изменить»</b> для редактирования шаблона или <b>«🗑 Удалить»</b> для удаления. Лишние поля «Транспорт» и «Теги» убраны из формы и списка для чистоты интерфейса.</li>
             <li><b>Сортировка порядка команд:</b> переставляйте команды кнопками <b><code>↑</code> / <code>↓</code></b> (удобно на телефоне) или перетаскивайте мышью за ручку <b><code>⋮⋮</code></b>. Этот же порядок сразу применяется в выпадающем списке шага 3 конструктора.</li>
             <li><b>Отображение в конструкторе:</b> снимите или поставьте галочку <b>«В конструкторе»</b> прямо в строке команды, чтобы убрать редкие команды из конструктора.</li>
           </ul>
@@ -277,13 +277,14 @@
               <div>
                 <small>Teltonika · FMB920 / FMB120</small>
                 <div><b>Настройка сервера</b></div>
-                <code>  setparam 2004:{ip};2005:{port}</code>
+                <code>setparam 2004:{ip};2005:{port}</code>
               </div>
               <div class="guide-mock-controls">
-                <span class="guide-highlight">⋮⋮ ↑ ↓</span>
+                <span class="guide-highlight">⋮⋮</span>
+                <span class="guide-highlight">↑ ↓</span>
                 <span class="guide-highlight">☑ В конструкторе</span>
-                <span>✎ Изменить</span>
-                <span>🗑 Удалить</span>
+                <span class="guide-mock-btn">✎ Изменить</span>
+                <span class="guide-mock-btn">🗑 Удалить</span>
               </div>
             </div>
             <div class="guide-callout">Перетащите за ⋮⋮ или нажмите ↑ / ↓, чтобы изменить порядок в конструкторе</div>
@@ -327,8 +328,8 @@
               </div>
               <div class="guide-mock-controls">
                 <span class="guide-highlight">☑ В конструкторе</span>
-                <span class="guide-highlight">Изменить</span>
-                <span>Удалить</span>
+                <span class="guide-mock-btn guide-highlight">Изменить</span>
+                <span class="guide-mock-btn">🗑 Удалить</span>
               </div>
             </div>
           </div>
@@ -339,14 +340,15 @@
           <ul class="guide-list">
             <li><b>Серверы и профили (вкладка «Серверы»):</b> добавляйте новые серверы кнопкой <b>«＋ Новый сервер»</b> или меняйте существующие — задавайте адрес <code>{ip}</code>, APN и <b>«Пароль / PIN по умолчанию»</b> для сервера.</li>
             <li><b>Телефоны-шлюзы (кнопка 💬 в шапке):</b> нажмите на иконку чата в правой части зелёной шапки. Зелёная точка означает, что активный шлюз настроен, жёлтая — нужно ввести данные.</li>
-            <li>В настройках профиля достаточно указать 3 поля: <b>Название телефона</b> (например, <b>Рабочий</b> или <b>Личный</b>), <b>Логин</b> и <b>Пароль</b> из SMSGate (при необходимости URL прокси и слот SIM по умолчанию можно изменить в спойлере <b>«Дополнительные настройки»</b>).</li>
-            <li>Прямо под названием телефона формируется готовый <b>URL вебхука</b> с параметром <code>&amp;phone=...</code> — нажмите <b>«Копировать URL»</b> и вставьте его в приложение SMSGate для события <code>sms:received</code>. Все доступы хранятся только локально в вашем браузере.</li>
+            <li><b>Упрощённая настройка профиля:</b> через <b>«＋»</b> можно добавить несколько телефонов (например, <b>Рабочий</b> и <b>Личный</b>). В форме достаточно заполнить 3 поля: <b>Название телефона</b>, <b>Логин</b> и <b>Пароль</b> из SMSGate. URL прокси и слот SIM по умолчанию (<code>SIM 1</code> / <code>SIM 2</code>) вынесены в спойлер <b>«Дополнительные настройки»</b>.</li>
+            <li><b>Приём входящих через вебхук SMSGate:</b> на каждом Android-телефоне в приложении <b>SMSGate</b> для события <code>sms:received</code> прописывается вебхук с параметром <code>?phone=&lt;Название_телефона&gt;</code> (например, <code>...&amp;phone=Рабочий</code>). Чтобы входящие SMS уходили на сервер без задержек, отключите ограничения батареи / энергосбережение для SMSGate в настройках Android.</li>
+            <li><b>Определение оператора:</b> оператор номера трекера (<span class="gw-badge op-megafon">МегаФон</span> <span class="gw-badge op-beeline">Билайн</span> <span class="gw-badge op-yota">Yota</span> <span class="gw-badge op-mts">МТС</span>) определяется <b>автоматически</b> по DEF-коду номера — вручную задавать номера SIM и операторов не нужно. Все доступы хранятся только локально в вашем браузере.</li>
           </ul>
 
           <div class="guide-mockup" aria-label="Макет шапки">
             <div class="guide-mockup-title">Схема интерфейса: кнопки в зелёной шапке</div>
             <div class="guide-mock-topbar">
-              <span><b>⌁ Tracker Commands Hub</b></span>
+              <span><b>⌁ Конструктор SMS-команд</b></span>
               <div class="guide-mock-controls">
                 <span class="guide-mock-icon highlight-amber">💬<i class="guide-mock-dot"></i></span>
                 <span class="guide-mock-icon highlight-amber">↻</span>
@@ -359,7 +361,7 @@
 
         <section class="guide-section" id="guide-sec-5">
           <h3><span class="ctor-step-badge">5</span> Журнал сообщений и проверка ответов (вкладка «История»)</h3>
-          <p>Все отправленные команды и полученные ответы от трекеров группируются по номерам телефонов. Для быстрого поиска введите часть номера (в любом формате: <code>+7</code>, <code>8</code> или последние 4 цифры) или слово из текста в верхнюю строку поиска — если найден 1 номер, его диалог раскроется сам.</p>
+          <p>Все отправленные команды и полученные ответы от трекеров группируются по номерам телефонов (<code>+7...</code> и <code>8...</code> объединяются в один диалог). Для быстрого поиска введите часть номера (в любом формате: <code>+7</code>, <code>8</code> или последние 4 цифры) или слово из текста в общую верхнюю строку поиска — если найден 1 номер, его диалог раскроется сам.</p>
           <ul class="guide-list">
             <li><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> (зелёная карточка) — команда отправлена. Рядом отображается статус ответа от трекера:
               <span class="reply-badge reply-badge--replied">✓ Ответил</span>,
@@ -368,22 +370,37 @@
             </li>
             <li><span class="history-dir-badge history-dir-badge--in">← Входящее</span> (синяя карточка) — ответ, полученный от трекера.</li>
             <li><span class="guide-err-badge">Ошибка</span> (красная карточка) — сбой доставки SMS на стороне шлюза.</li>
-            <li><b>Фильтры вверху вкладки:</b> переключайтесь между <b>«Все (N)»</b> и <b>«Нет ответа (N)»</b> (объединяет доставленные без ответа и ожидающие ответа), а также фильтруйте по телефонам (<b>«Все телефоны»</b>, <b>«Рабочий»</b>, <b>«Личный»</b>).</li>
-            <li><b>Метки телефонов и операторов:</b> входящие сообщения с вебхуков автоматически привязываются к профилю по параметру <code>phone</code> (<span class="gw-badge gw-color-0">📱 Рабочий</span>, <span class="gw-badge gw-color-1">📱 Личный</span>), а рядом с номером трекера автоматически выводится цветной бейдж оператора РФ (<span class="gw-badge op-megafon">МегаФон</span>, <span class="gw-badge op-beeline">Билайн</span>, <span class="gw-badge op-yota">Yota</span>, <span class="gw-badge op-mts">МТС</span>).</li>
-            <li><b>«↻ Обновить журнал»</b> — выгружает все входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений.</li>
-            <li><b>«В конструктор»</b> — сразу подставляет этот номер в конструктор; <b>«Очистить журнал»</b> — удаляет историю только в локальном кэше вашего браузера.</li>
+            <li><b>Фильтры со счётчиками:</b> переключайтесь между <b>«Все (N)»</b> и <b>«Нет ответа (N)»</b> (объединяет <code>✓✓ Доставлено · Нет ответа</code> и <code>⏳ Нет ответа</code>), а также фильтруйте по телефонам (<b>«Все телефоны»</b>, <b>«Рабочий»</b>, <b>«Личный»</b>).</li>
+            <li><b>Автоматические бейджи на карточках:</b> рядом с номером трекера автоматически выводится цветной бейдж оператора РФ (<span class="gw-badge op-megafon">МегаФон</span> <span class="gw-badge op-beeline">Билайн</span> <span class="gw-badge op-yota">Yota</span> <span class="gw-badge op-mts">МТС</span>), бейдж телефона-шлюза (<span class="gw-badge gw-color-0">📱 Рабочий</span> <span class="gw-badge gw-color-1">📱 Личный</span>) и статус ответа последней команды.</li>
+            <li><b>Кнопки управления:</b> <b>«↻ Обновить журнал»</b> — подтягивает все входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений; <b>«Очистить журнал»</b> — удаляет историю только из локального кэша браузера; <b>«В конструктор»</b> на карточке диалога сразу подставляет этот номер для новой отправки.</li>
           </ul>
 
           <div class="guide-mockup" aria-label="Макет истории">
-            <div class="guide-mockup-title">Схема интерфейса: диалог в «Истории»</div>
+            <div class="guide-mockup-title">Схема интерфейса: карточка диалога в «Истории»</div>
             <div class="guide-mock-history">
-              <div class="ctor-history-item history-msg--out">
-                <div class="ctor-history-meta"><span><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> SIM 2 · Телефон 1</span></div>
-                <p class="ctor-history-text">0 0 setparam 2004:hw.wialon-online.ru;2005:21446</p>
-              </div>
-              <div class="ctor-history-item history-msg--in">
-                <div class="ctor-history-meta"><span><span class="history-dir-badge history-dir-badge--in">← Входящее</span> SIM 2</span></div>
-                <p class="ctor-history-text">New value 2004:hw.wialon-online.ru;2005:21446</p>
+              <div class="guide-mock-history-card">
+                <div class="guide-mock-history-head">
+                  <div>
+                    <div class="guide-mock-history-title">
+                      <b>+79871667737</b>
+                      <span class="gw-badge op-mts">МТС</span>
+                      <span class="gw-badge gw-color-0">📱 Рабочий</span>
+                      <span class="reply-badge reply-badge--replied">✓ Ответил</span>
+                    </div>
+                    <small>Сообщений: 2 · Последнее: 01.12, 09:15:10</small>
+                  </div>
+                  <div class="guide-mock-controls">
+                    <span class="guide-mock-btn guide-highlight">В конструктор</span>
+                  </div>
+                </div>
+                <div class="ctor-history-item history-msg--out">
+                  <div class="ctor-history-meta"><span><span class="history-dir-badge history-dir-badge--out">→ Исходящее</span> <span class="gw-badge gw-color-0">📱 Рабочий</span> · SIM 2</span></div>
+                  <p class="ctor-history-text">0 0 setparam 2004:hw.wialon-online.ru;2005:21446</p>
+                </div>
+                <div class="ctor-history-item history-msg--in">
+                  <div class="ctor-history-meta"><span><span class="history-dir-badge history-dir-badge--in">← Входящее</span> <span class="gw-badge gw-color-0">📱 Рабочий</span> · SIM 2</span></div>
+                  <p class="ctor-history-text">New value 2004:hw.wialon-online.ru;2005:21446</p>
+                </div>
               </div>
             </div>
           </div>

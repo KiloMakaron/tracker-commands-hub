@@ -1820,6 +1820,36 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   display: grid;
   gap: 8px;
 }
+.guide-mock-history-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-right: 4px solid #0f766e;
+  border-radius: 8px;
+  background: #fff;
+}
+.guide-mock-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.guide-mock-history-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.guide-mock-history-title .gw-badge,
+.guide-mock-history-title .reply-badge {
+  margin-left: 0;
+}
+.guide-mock-controls .guide-mock-btn,
+.guide-mock-controls .guide-highlight {
+  white-space: nowrap;
+}
 .guide-err-badge {
   display: inline-flex;
   align-items: center;
