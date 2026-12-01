@@ -174,6 +174,86 @@ function defaultGatewayState() {
 }
 
 const HISTORY_LIMIT = 1000;
+const KNOWN_GATEWAY_BINDINGS = [
+  { login: "LPW4BS", deviceId: "3o9epWIh8yNSZOwBP1GfI", fallbackName: "Личный" },
+  { login: "O8ZKHB", deviceId: "PlaLTTnUmoDCn4rc2I5jr", fallbackName: "Рабочий" },
+];
+
+function getDeviceIdForProfile(profile) {
+  if (!profile) return "";
+  const cachedEntry = Object.entries(state.gatewayDeviceMap || {}).find(([, pid]) => pid === profile.id);
+  if (cachedEntry?.[0]) return cachedEntry[0];
+  const loginLower = String(profile.username || profile.login || "").trim().toLowerCase();
+  const known = loginLower
+    ? KNOWN_GATEWAY_BINDINGS.find((b) => b.login.toLowerCase() === loginLower)
+    : null;
+  return known?.deviceId || "";
+}
+
+function resolveGatewayBinding(item = {}, fallbackProfile = null) {
+  const profiles = state.gateway?.profiles || [];
+  const rawLogin = String(item.gatewayLogin || item.login || "").trim();
+  const rawDeviceId = String(item.deviceId || item.gatewayDeviceId || item.gatewayId || "").trim();
+  const rawName = String(item.gatewayPhone || item.gatewayName || "").trim();
+
+  const knownByDevice = rawDeviceId
+    ? KNOWN_GATEWAY_BINDINGS.find((b) => b.deviceId === rawDeviceId)
+    : null;
+  const knownByLogin = rawLogin
+    ? KNOWN_GATEWAY_BINDINGS.find((b) => b.login.toLowerCase() === rawLogin.toLowerCase())
+    : null;
+  const knownByName = rawName
+    ? KNOWN_GATEWAY_BINDINGS.find((b) => b.fallbackName.toLowerCase() === rawName.toLowerCase())
+    : null;
+
+  const effectiveLogin = rawLogin || knownByDevice?.login || "";
+  const effectiveDeviceId = rawDeviceId || knownByLogin?.deviceId || "";
+
+  let matched = null;
+  // 1. Сопоставление по login (основной идентификатор)
+  if (effectiveLogin) {
+    const loginLower = effectiveLogin.toLowerCase();
+    matched = profiles.find((p) => String(p.username || p.login || "").trim().toLowerCase() === loginLower) || null;
+  }
+  // 2. Сопоставление по deviceId (динамическая карта и известные устройства)
+  if (!matched && effectiveDeviceId) {
+    const mappedId = state.gatewayDeviceMap?.[effectiveDeviceId];
+    if (mappedId) {
+      matched = profiles.find((p) => p.id === mappedId) || null;
+    }
+    if (!matched) {
+      matched = profiles.find((p) => p.id === effectiveDeviceId) || null;
+    }
+  }
+  // 3. Сопоставление через известную связку имени ("Рабочий"/"Личный") с login
+  if (!matched && knownByName) {
+    const knownLoginLower = knownByName.login.toLowerCase();
+    matched = profiles.find((p) => String(p.username || p.login || "").trim().toLowerCase() === knownLoginLower) || null;
+  }
+  // 4. Сопоставление по сохранённому gatewayProfileId
+  if (!matched && item.gatewayProfileId) {
+    matched = profiles.find((p) => p.id === item.gatewayProfileId) || null;
+  }
+  // 5. Запасной вариант — по названию телефона (gatewayPhone / gatewayName)
+  if (!matched && rawName) {
+    const nameLower = rawName.toLowerCase();
+    matched = profiles.find((p) => String(p.name || "").trim().toLowerCase() === nameLower) || null;
+  }
+
+  const resolvedFallbackName = rawName
+    || knownByDevice?.fallbackName
+    || knownByLogin?.fallbackName
+    || fallbackProfile?.name
+    || "";
+
+  return {
+    profile: matched || (!effectiveLogin && !effectiveDeviceId && !rawName ? fallbackProfile : null),
+    gatewayProfileId: matched?.id || "",
+    gatewayName: matched?.name || resolvedFallbackName,
+    gatewayLogin: matched?.username || effectiveLogin || knownByName?.login || "",
+    gatewayDeviceId: effectiveDeviceId || (matched ? getDeviceIdForProfile(matched) : "") || knownByName?.deviceId || "",
+  };
+}
 
 function deduplicateGatewayHistory(history = []) {
   const toSec = (ts) => {
@@ -192,6 +272,8 @@ function deduplicateGatewayHistory(history = []) {
   const mergeMeta = (target, src) => {
     if (!target.gatewayName && src.gatewayName) target.gatewayName = src.gatewayName;
     if (!target.gatewayProfileId && src.gatewayProfileId) target.gatewayProfileId = src.gatewayProfileId;
+    if (!target.gatewayLogin && src.gatewayLogin) target.gatewayLogin = src.gatewayLogin;
+    if (!target.gatewayDeviceId && src.gatewayDeviceId) target.gatewayDeviceId = src.gatewayDeviceId;
     if (!target.gatewaySimPhone && src.gatewaySimPhone) target.gatewaySimPhone = src.gatewaySimPhone;
     if (!target.gatewaySimOperator && src.gatewaySimOperator) target.gatewaySimOperator = src.gatewaySimOperator;
     if (!target.messageId && src.messageId) target.messageId = src.messageId;
@@ -299,6 +381,8 @@ function saveGatewaySettings() {
       status: String(item.status || ""),
       gatewayName: String(item.gatewayName || ""),
       gatewayProfileId: String(item.gatewayProfileId || ""),
+      gatewayLogin: String(item.gatewayLogin || ""),
+      gatewayDeviceId: String(item.gatewayDeviceId || ""),
       gatewaySimPhone: String(item.gatewaySimPhone || ""),
     }));
   const saved = safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify({
@@ -428,6 +512,14 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
     }
     if (!existing.gatewayProfileId && entry.gatewayProfileId) {
       existing.gatewayProfileId = entry.gatewayProfileId;
+      updated = true;
+    }
+    if (!existing.gatewayLogin && entry.gatewayLogin) {
+      existing.gatewayLogin = entry.gatewayLogin;
+      updated = true;
+    }
+    if (!existing.gatewayDeviceId && entry.gatewayDeviceId) {
+      existing.gatewayDeviceId = entry.gatewayDeviceId;
       updated = true;
     }
     if (!existing.gatewaySimPhone && entry.gatewaySimPhone) {
@@ -1069,7 +1161,7 @@ function renderGatewayStatusHtml() {
 
 function getFilteredInboxMessages(phoneRaw) {
   const targetLast10 = normalizePhoneLast10(phoneRaw);
-  const list = deduplicateInboxMessages(state.inboxMessages || []);
+  const list = deduplicateInboxMessages(state.inboxMessages || []).filter((msg) => msg.direction !== "out");
   if (targetLast10.length < 10) return list;
   return list.filter((msg) => normalizePhoneLast10(msg.from) === targetLast10);
 }
@@ -1245,19 +1337,24 @@ function getPhoneReplyHintMap(history = []) {
 
 function getGatewayVisualInfo(item) {
   const profiles = state.gateway?.profiles || [];
-  let idx = -1;
-  if (item.gatewayProfileId) {
-    idx = profiles.findIndex((p) => p.id === item.gatewayProfileId);
+  const resolved = resolveGatewayBinding(item);
+  if (resolved.profile) {
+    const idx = profiles.findIndex((p) => p.id === resolved.profile.id);
+    if (idx >= 0) {
+      return {
+        name: resolved.profile.name,
+        colorIdx: idx % 4,
+      };
+    }
   }
-  if (idx < 0 && item.gatewayName) {
-    idx = profiles.findIndex((p) => p.name.trim().toLowerCase() === String(item.gatewayName).trim().toLowerCase());
+  if (!resolved.gatewayName) return null;
+  let hash = 0;
+  for (let i = 0; i < resolved.gatewayName.length; i += 1) {
+    hash = (hash * 31 + resolved.gatewayName.charCodeAt(i)) >>> 0;
   }
-  if (idx < 0) return null;
-  const profile = profiles[idx];
-  const colorIdx = idx % 4;
   return {
-    name: profile.name || item.gatewayName,
-    colorIdx,
+    name: resolved.gatewayName,
+    colorIdx: (profiles.length + (hash % 3)) % 4,
   };
 }
 
@@ -1291,10 +1388,11 @@ function renderHistoryView(panel, query = "") {
 
   const groupMatchesGateway = (group, gwId) => {
     if (!gwId || gwId === "all") return true;
-    const targetName = (profiles.find((p) => p.id === gwId)?.name || "").trim().toLowerCase();
-    return group.items.some((item) => item.gatewayProfileId === gwId || (
-      !item.gatewayProfileId && targetName && String(item.gatewayName || "").trim().toLowerCase() === targetName
-    ));
+    return group.items.some((item) => {
+      const resolved = resolveGatewayBinding(item);
+      if (resolved.profile) return resolved.profile.id === gwId;
+      return item.gatewayProfileId === gwId;
+    });
   };
 
   const groupsByStatus = allGroups.filter((g) => {
@@ -1522,11 +1620,13 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
     }
     const data = await response.json();
     const messages = normalizeInboxPayload(data);
-    state.inboxMessages = messages;
+    const inboundMessages = messages.filter((msg) => msg.direction !== "out");
+    state.inboxMessages = inboundMessages;
 
     const targetLast10 = normalizePhoneLast10(phoneRaw);
-    messages.forEach((msg) => {
+    inboundMessages.forEach((msg) => {
       if (targetLast10.length < 10 || normalizePhoneLast10(msg.from) === targetLast10) {
+        const resolved = resolveGatewayBinding(msg, profile);
         appendGatewayHistory({
           id: msg.id,
           messageId: msg.messageId || "",
@@ -1536,8 +1636,10 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
           timestamp: msg.receivedAt || new Date().toISOString(),
           simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
           status: "Получено",
-          gatewayName: profile.name,
-          gatewayProfileId: profile.id,
+          gatewayName: resolved.gatewayName || msg.gatewayName || profile.name,
+          gatewayProfileId: resolved.gatewayProfileId,
+          gatewayLogin: resolved.gatewayLogin,
+          gatewayDeviceId: resolved.gatewayDeviceId,
         });
       }
     });
@@ -1549,7 +1651,7 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
         tone: "neutral",
       };
     }
-    return messages;
+    return inboundMessages;
   } catch (error) {
     if (!silent) {
       state.gatewayStatus = { text: error.message || "Не удалось проверить входящие.", tone: "error" };
@@ -1676,6 +1778,8 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       status: sentMeta?.state ? String(sentMeta.state) : `Отправлено (HTTP ${response.status})`,
       gatewayName: profile.name,
       gatewayProfileId: profile.id,
+      gatewayLogin: profile.username || "",
+      gatewayDeviceId: getDeviceIdForProfile(profile),
     };
     appendGatewayHistory(outEntry);
     pushOutboxToServer(profile, outEntry);
@@ -1709,6 +1813,8 @@ async function pushOutboxToServer(profile, entry) {
         to: entry.phone || "",
         text: entry.text || "",
         phone: entry.gatewayName || profile.name || "",
+        login: entry.gatewayLogin || profile.username || "",
+        deviceId: entry.gatewayDeviceId || getDeviceIdForProfile(profile),
         simNumber: Number(entry.simNumber) === 1 ? 1 : 2,
         status: entry.status || "Sent",
         receivedAt: entry.timestamp || new Date().toISOString(),
@@ -1809,28 +1915,7 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
     }
 
     fetchedAll.forEach((msg) => {
-      const msgPhoneTag = String(msg.gatewayPhone || msg.gatewayName || "").trim();
-      const msgPhoneTagLower = msgPhoneTag.toLowerCase();
-      const srvDeviceId = String(msg.deviceId || msg.gatewayId || "").trim();
-      const srvLogin = String(msg.login || "").trim();
-
-      const byPhoneName = msgPhoneTagLower
-        ? profiles.find((p) => String(p.name || "").trim().toLowerCase() === msgPhoneTagLower)
-        : null;
-      const mappedProfileIdByDevice = srvDeviceId ? state.gatewayDeviceMap[srvDeviceId] : "";
-      const byDeviceId = mappedProfileIdByDevice
-        ? profiles.find((p) => p.id === mappedProfileIdByDevice)
-        : null;
-      const byServerIdentity = (srvDeviceId || srvLogin)
-        ? profiles.find((p) => (
-          (srvDeviceId && p.id === srvDeviceId)
-          || (srvLogin && p.username === srvLogin)
-        ))
-        : null;
-
-      const matchedProfile = byPhoneName || byDeviceId || byServerIdentity || null;
-      const resolvedProfileId = matchedProfile?.id || "";
-      const resolvedGatewayName = matchedProfile?.name || msgPhoneTag || "";
+      const resolved = resolveGatewayBinding(msg);
       const isOut = msg.direction === "out";
       const targetPhone = isOut ? (msg.to || msg.from) : msg.from;
 
@@ -1843,8 +1928,10 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
         timestamp: msg.receivedAt || new Date().toISOString(),
         simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
         status: isOut ? (msg.status || "Отправлено") : "Получено",
-        gatewayName: resolvedGatewayName,
-        gatewayProfileId: resolvedProfileId,
+        gatewayName: resolved.gatewayName,
+        gatewayProfileId: resolved.gatewayProfileId,
+        gatewayLogin: resolved.gatewayLogin,
+        gatewayDeviceId: resolved.gatewayDeviceId,
       }, { persist: false });
       if (inserted) addedCount += 1;
     });
@@ -1883,6 +1970,8 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
                 status: String(msg?.state || msg?.status || "Отправлено"),
                 gatewayName: profile.name,
                 gatewayProfileId: profile.id,
+                gatewayLogin: profile.username || "",
+                gatewayDeviceId: getDeviceIdForProfile(profile),
               }, { persist: false });
               if (inserted) addedCount += 1;
             });
@@ -1891,13 +1980,13 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
       } catch { /* API списка сообщений может отсутствовать — пропускаем без ошибки */ }
     }
 
-    const activeProfile = getActiveGatewayProfile();
     const outgoingWithId = (state.gateway?.history || []).filter(
       (item) => item.direction === "out" && item.messageId && !/delivered|failed|ошиб/i.test(String(item.status || "")),
     );
     for (const item of outgoingWithId) {
-      const prof = profiles.find((p) => p.id === item.gatewayProfileId) || activeProfile;
-      if (!isGatewayConfigured(prof)) continue;
+      const resolved = resolveGatewayBinding(item);
+      const prof = resolved.profile;
+      if (!prof || !isGatewayConfigured(prof)) continue;
       const baseUrl = prof.proxyUrl.replace(/\/+$/, "");
       try {
         const stResp = await fetch(`${baseUrl}/3rdparty/v1/message/${encodeURIComponent(item.messageId)}`, {
