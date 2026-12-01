@@ -221,10 +221,16 @@ function deduplicateGatewayHistory(history = []) {
   return result.slice(0, HISTORY_LIMIT);
 }
 
+const HISTORY_RESET_FLAG_V33 = "tracker_hub_history_reset_v33";
+
 function loadGatewaySettings() {
   const fallback = defaultGatewayState();
+  const needsResetV33 = !safeStorageGet(HISTORY_RESET_FLAG_V33);
   const raw = safeStorageGet(SMS_GATEWAY_STORAGE_KEY);
-  if (!raw) return fallback;
+  if (!raw) {
+    if (needsResetV33) safeStorageSet(HISTORY_RESET_FLAG_V33, "1");
+    return fallback;
+  }
   try {
     const parsed = JSON.parse(raw);
     let profiles = [];
@@ -241,7 +247,9 @@ function loadGatewaySettings() {
     const activeProfileId = profiles.some((p) => p.id === parsed.activeProfileId)
       ? parsed.activeProfileId
       : profiles[0].id;
-    const rawHistory = Array.isArray(parsed.history) ? parsed.history.slice(0, HISTORY_LIMIT) : [];
+    const rawHistory = needsResetV33
+      ? []
+      : (Array.isArray(parsed.history) ? parsed.history.slice(0, HISTORY_LIMIT) : []);
     const dedupedHistory = deduplicateGatewayHistory(rawHistory);
     const nextState = {
       activeProfileId,
@@ -249,8 +257,11 @@ function loadGatewaySettings() {
       recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
       history: dedupedHistory,
     };
-    if (dedupedHistory.length !== rawHistory.length) {
+    if (needsResetV33 || dedupedHistory.length !== rawHistory.length) {
       safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify(nextState));
+    }
+    if (needsResetV33) {
+      safeStorageSet(HISTORY_RESET_FLAG_V33, "1");
     }
     return nextState;
   } catch {
@@ -3347,10 +3358,31 @@ document.addEventListener("click", async (event) => {
       }
     }
     if (action === "clear-history") {
-      if ((state.gateway?.history?.length || 0) && confirm("Очистить весь журнал отправок и ответов?")) {
+      if ((state.gateway?.history?.length || 0) && confirm("Очистить весь общий журнал отправок и ответов?")) {
         state.gateway.history = [];
+        state.inboxMessages = [];
         saveGatewaySettings();
-        toast("Журнал очищен.");
+        const configuredProfiles = (state.gateway?.profiles || []).filter(isGatewayConfigured);
+        let serverCleared = false;
+        for (const prof of configuredProfiles) {
+          const baseUrl = prof.proxyUrl.replace(/\/+$/, "");
+          const clearUrl = /\/sms-proxy$/i.test(baseUrl)
+            ? baseUrl.replace(/\/sms-proxy$/i, "/sms-clear")
+            : `${baseUrl}/clear`;
+          try {
+            const resp = await fetch(clearUrl, {
+              method: "POST",
+              headers: {
+                Authorization: encodeBasicAuth(prof.username, prof.password),
+              },
+            });
+            if (resp.ok) {
+              serverCleared = true;
+              break;
+            }
+          } catch { /* ignore individual clear failures */ }
+        }
+        toast(serverCleared ? "Общий журнал очищен на сервере и в браузере." : "Локальный журнал очищен.");
         render();
       }
     }
