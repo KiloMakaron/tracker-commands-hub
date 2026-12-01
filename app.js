@@ -1047,10 +1047,10 @@ function renderGatewayStatusHtml() {
 }
 
 function getFilteredInboxMessages(phoneRaw) {
-  const targetDigits = normalizePhoneDigits(phoneRaw);
+  const targetLast10 = normalizePhoneLast10(phoneRaw);
   const list = deduplicateInboxMessages(state.inboxMessages || []);
-  if (targetDigits.length < 10) return list;
-  return list.filter((msg) => normalizePhoneDigits(msg.from) === targetDigits);
+  if (targetLast10.length < 10) return list;
+  return list.filter((msg) => normalizePhoneLast10(msg.from) === targetLast10);
 }
 
 function renderInboxMessagesHtml(phoneRaw) {
@@ -1077,16 +1077,17 @@ function renderInboxMessagesHtml(phoneRaw) {
 function groupHistoryByPhone(history = [], query = "") {
   const groupsMap = new Map();
   history.forEach((item) => {
-    const digits = normalizePhoneDigits(item.phone) || String(item.phone || "").trim() || "unknown";
-    if (!groupsMap.has(digits)) {
-      groupsMap.set(digits, {
-        key: digits,
-        digits,
-        phone: item.phone || (digits !== "unknown" ? `+${digits}` : "Неизвестный номер"),
+    const digits = normalizePhoneDigits(item.phone);
+    const key = digits.length >= 10 ? digits.slice(-10) : (digits || String(item.phone || "").trim() || "unknown");
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, {
+        key,
+        digits: digits || key,
+        phone: item.phone || (digits && digits !== "unknown" ? `+${digits}` : "Неизвестный номер"),
         items: [],
       });
     }
-    const group = groupsMap.get(digits);
+    const group = groupsMap.get(key);
     if (item.phone && String(item.phone).startsWith("+") && !String(group.phone).startsWith("+")) {
       group.phone = item.phone;
     }
@@ -1498,9 +1499,9 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
     const messages = normalizeInboxPayload(data);
     state.inboxMessages = messages;
 
-    const targetDigits = normalizePhoneDigits(phoneRaw);
+    const targetLast10 = normalizePhoneLast10(phoneRaw);
     messages.forEach((msg) => {
-      if (!targetDigits || normalizePhoneDigits(msg.from) === targetDigits) {
+      if (targetLast10.length < 10 || normalizePhoneLast10(msg.from) === targetLast10) {
         appendGatewayHistory({
           id: msg.id,
           messageId: msg.messageId || "",
@@ -1682,6 +1683,31 @@ async function syncHistoryFromGateways() {
 
   try {
     const fetchedInboxAll = [];
+    const profileErrors = [];
+    if (!state.gatewayDeviceMap) state.gatewayDeviceMap = {};
+
+    const resolveProfileDevices = async (profile) => {
+      const hasCached = Object.values(state.gatewayDeviceMap).includes(profile.id);
+      if (hasCached) return;
+      const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
+      try {
+        const devResp = await fetch(`${baseUrl}/3rdparty/v1/device`, {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: encodeBasicAuth(profile.username, profile.password),
+          },
+        });
+        if (!devResp.ok) return;
+        const devs = await devResp.json();
+        if (Array.isArray(devs)) {
+          devs.forEach((d) => {
+            if (d?.id) state.gatewayDeviceMap[String(d.id)] = profile.id;
+          });
+        }
+      } catch { /* ignore device lookup failures */ }
+    };
+
     const fetchInboxUrl = async (profile, phoneFilter = "") => {
       const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
       const phoneQuery = phoneFilter ? `phone=${encodeURIComponent(phoneFilter)}&` : "";
@@ -1693,18 +1719,20 @@ async function syncHistoryFromGateways() {
         },
       });
       if (response.status === 404) return [];
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw new Error(`${profile.name}: HTTP ${response.status}`);
       const data = await response.json();
       hadInboxSuccess = true;
       return normalizeInboxPayload(data);
     };
 
     for (const profile of profiles) {
+      await resolveProfileDevices(profile);
       try {
         const msgs = await fetchInboxUrl(profile, profile.name || "");
         fetchedInboxAll.push(...msgs);
       } catch (err) {
         lastError = err;
+        profileErrors.push(err?.message || profile.name);
       }
     }
 
@@ -1714,6 +1742,7 @@ async function syncHistoryFromGateways() {
         fetchedInboxAll.push(...generalMsgs);
       } catch (err) {
         lastError = err;
+        profileErrors.push(err?.message || profiles[0].name);
       }
     }
 
@@ -1726,6 +1755,10 @@ async function syncHistoryFromGateways() {
       const byPhoneName = msgPhoneTagLower
         ? profiles.find((p) => String(p.name || "").trim().toLowerCase() === msgPhoneTagLower)
         : null;
+      const mappedProfileIdByDevice = srvDeviceId ? state.gatewayDeviceMap[srvDeviceId] : "";
+      const byDeviceId = mappedProfileIdByDevice
+        ? profiles.find((p) => p.id === mappedProfileIdByDevice)
+        : null;
       const byServerIdentity = (srvDeviceId || srvLogin)
         ? profiles.find((p) => (
           (srvDeviceId && p.id === srvDeviceId)
@@ -1733,7 +1766,7 @@ async function syncHistoryFromGateways() {
         ))
         : null;
 
-      const matchedProfile = byPhoneName || byServerIdentity || null;
+      const matchedProfile = byPhoneName || byDeviceId || byServerIdentity || null;
       const resolvedProfileId = matchedProfile?.id || "";
       const resolvedGatewayName = matchedProfile?.name || msgPhoneTag || "";
 
@@ -1829,6 +1862,8 @@ async function syncHistoryFromGateways() {
       toast(`Журнал обновлён: добавлено ${addedCount} сообщений.`);
     } else if (updatedStatuses > 0) {
       toast(`Журнал обновлён: статусов обновлено ${updatedStatuses}.`);
+    } else if (profileErrors.length > 0) {
+      toast(`Ошибка опроса (${profileErrors.join(", ")}). Проверьте логин/пароль шлюза.`, true);
     } else {
       toast("Новых сообщений нет.");
     }
