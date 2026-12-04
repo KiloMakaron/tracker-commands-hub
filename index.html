@@ -71,7 +71,6 @@
         <span>Показывать в списке конструктора</span>
       </label>
       <div class="modal-actions modal-actions-split">
-        <button type="button" id="delete-device-from-dialog" class="button button-secondary danger-text" hidden>🗑 Удалить</button>
         <div class="modal-actions-group">
           <button type="button" class="button button-secondary close-dialog">Отмена</button>
           <button class="button button-primary">Сохранить</button>
@@ -303,7 +302,7 @@
                 <tr><td><code>{apn}</code></td><td>Точка доступа оператора</td><td><code>internet.mts.ru</code></td></tr>
                 <tr><td><code>{apn_user}</code></td><td>Логин APN</td><td><code>mts</code></td></tr>
                 <tr><td><code>{apn_pass}</code></td><td>Пароль APN</td><td><code>mts</code></td></tr>
-                <tr><td><code>{phone}</code></td><td>Телефон владельца / оповещения</td><td><code>+79001234567</code></td></tr>
+                <tr><td><code>{phone}</code></td><td>Телефон владельца / оповещения. Заполняется вручную в дополнительном поле команды; не подставляется из номера получателя.</td><td><code>+79001234567</code></td></tr>
               </tbody>
             </table>
           </div>
@@ -372,7 +371,7 @@
             <li><span class="guide-err-badge">Ошибка</span> (красная карточка) — сбой доставки SMS на стороне шлюза.</li>
             <li><b>Фильтры со счётчиками:</b> переключайтесь между <b>«Все (N)»</b> и <b>«Нет ответа (N)»</b> (объединяет <code>✓✓ Доставлено · Нет ответа</code> и <code>⏳ Нет ответа</code>), а также фильтруйте по телефонам (<b>«Все телефоны»</b>, <b>«Рабочий»</b>, <b>«Личный»</b>).</li>
             <li><b>Автоматические бейджи на карточках:</b> рядом с номером трекера автоматически выводится цветной бейдж оператора РФ (<span class="gw-badge op-megafon">МегаФон</span> <span class="gw-badge op-beeline">Билайн</span> <span class="gw-badge op-yota">Yota</span> <span class="gw-badge op-mts">МТС</span>), бейдж телефона-шлюза (<span class="gw-badge gw-color-0">📱 Рабочий</span> <span class="gw-badge gw-color-1">📱 Личный</span>) и статус ответа последней команды.</li>
-            <li><b>Кнопки управления:</b> <b>«↻ Обновить журнал»</b> — подтягивает все входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений; <b>«Очистить журнал»</b> — удаляет историю только из локального кэша браузера; <b>«В конструктор»</b> на карточке диалога сразу подставляет этот номер для новой отправки.</li>
+            <li><b>Кнопки управления:</b> <b>«↻ Обновить журнал»</b> — подтягивает входящие SMS с сервера <code>sms-inbox</code> и обновляет статусы отправленных сообщений; <b>«Очистить журнал»</b> — после подтверждения очищает список только в текущем браузере. Общий архив на сервере сохраняется, и его записи снова появятся после нажатия «↻ Обновить журнал»; <b>«В конструктор»</b> на карточке диалога сразу подставляет этот номер для новой отправки.</li>
           </ul>
 
           <div class="guide-mockup" aria-label="Макет истории">

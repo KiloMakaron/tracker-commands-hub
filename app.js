@@ -92,19 +92,36 @@ function modelDeletedKey(brand, model) {
   return `${normalizeName(brand)}|${normalizeName(model)}`;
 }
 
-function loadDeletedModels() {
-  const raw = safeStorageGet(DELETED_MODELS_STORAGE_KEY);
-  if (!raw) return new Set();
+function parseDeletedModels(raw) {
+  if (raw === null) return new Set();
   try {
     const parsed = JSON.parse(raw);
-    return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : null;
   } catch {
-    return new Set();
+    return null;
   }
 }
 
+function loadDeletedModels() {
+  const current = parseDeletedModels(safeStorageGet(DELETED_MODELS_STORAGE_KEY)) || new Set();
+  const legacyRaw = safeStorageGet(LEGACY_DELETED_MODELS_STORAGE_KEY);
+  if (legacyRaw === null) return current;
+
+  const legacy = parseDeletedModels(legacyRaw);
+  if (!legacy) return current;
+
+  const merged = new Set([...legacy, ...current]);
+  if (safeStorageSet(DELETED_MODELS_STORAGE_KEY, JSON.stringify([...merged]))) {
+    safeStorageRemove(LEGACY_DELETED_MODELS_STORAGE_KEY);
+  }
+  return merged;
+}
+
 function saveDeletedModels(set) {
-  safeStorageSet(DELETED_MODELS_STORAGE_KEY, JSON.stringify([...set]));
+  if (!safeStorageSet(DELETED_MODELS_STORAGE_KEY, JSON.stringify([...set]))) return;
+  if (parseDeletedModels(safeStorageGet(LEGACY_DELETED_MODELS_STORAGE_KEY))) {
+    safeStorageRemove(LEGACY_DELETED_MODELS_STORAGE_KEY);
+  }
 }
 
 function isModelDeleted(brand, model) {
@@ -882,7 +899,7 @@ function showError(error) {
 }
 
 async function loadData({ forceDatabase = false } = {}) {
-  safeStorageRemove(LEGACY_DELETED_MODELS_STORAGE_KEY);
+  loadDeletedModels();
   state.gateway = loadGatewaySettings();
   updateGatewayIndicator();
   const cachedRaw = safeStorageGet(STORAGE_KEY);
@@ -944,7 +961,7 @@ function renderHeader() {
   $$('[name="device_id"]', $("#command-form")).forEach((select) => {
     const selected = select.value;
     select.innerHTML = state.devices.map((device) =>
-      `<option value="${device.id}">${escapeHtml(device.brand)} ${escapeHtml(device.model)}</option>`,
+      `<option value="${escapeHtml(device.id)}">${escapeHtml(device.brand)} ${escapeHtml(device.model)}</option>`,
     ).join("");
     if (state.devices.some((device) => String(device.id) === selected)) select.value = selected;
   });
@@ -2269,7 +2286,7 @@ function renderConstructor(panel, models, activeModel, commands) {
       <div class="ctor-server-row">
         <label class="ctor-field">Сервер
           <select id="ctor-server-select">
-            ${state.presets.map((p) => `<option value="${p.id}" ${String(p.id) === String(state.activePresetId) ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+            ${state.presets.map((p) => `<option value="${escapeHtml(p.id)}" ${String(p.id) === String(state.activePresetId) ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
           </select>
         </label>
         <div class="ctor-field">Адрес сервера
@@ -2363,7 +2380,7 @@ function renderConstructor(panel, models, activeModel, commands) {
       <div id="ctor-gateway-status-host">${renderGatewayStatusHtml()}</div>
       <div id="ctor-inbox-host">${renderInboxMessagesHtml(simValue)}</div>
       ${activeCommand && !state.ctorCustomOpen ? `<div class="ctor-manage">
-        <button type="button" class="text-button" data-action="edit-command" data-id="${activeCommand.id}">✎ Изменить шаблон</button>
+        <button type="button" class="text-button" data-action="edit-command" data-id="${escapeHtml(activeCommand.id)}">✎ Изменить шаблон</button>
       </div>` : ""}
     </section>
   </div>`;
@@ -2708,7 +2725,7 @@ function renderCommandsDirectory(panel, commands) {
       <button class="button button-primary" data-action="new-command">＋ Добавить команду</button>
     </div>
     ${filtered.length
-      ? `<div class="data-list" id="commands-data-list">${filtered.map((cmd, idx) => `<article class="data-row cmd-row" draggable="true" data-cmd-id="${cmd.id}">
+      ? `<div class="data-list" id="commands-data-list">${filtered.map((cmd, idx) => `<article class="data-row cmd-row" draggable="true" data-cmd-id="${escapeHtml(cmd.id)}">
           <div>
             <span class="device-kind">${escapeHtml(cmd.brand)} · ${escapeHtml(cmd.model)}</span>
             <h3>${escapeHtml(cmd.title)}</h3>
@@ -2718,15 +2735,15 @@ function renderCommandsDirectory(panel, commands) {
           <div class="row-actions">
             <div class="cmd-order-controls">
               <span class="drag-handle" title="Перетащить для изменения порядка" aria-hidden="true">⋮⋮</span>
-              <button type="button" class="icon-button cmd-move-btn" data-action="move-up" data-id="${cmd.id}" title="Переместить выше" aria-label="Переместить выше" ${idx === 0 ? "disabled" : ""}>↑</button>
-              <button type="button" class="icon-button cmd-move-btn" data-action="move-down" data-id="${cmd.id}" title="Переместить ниже" aria-label="Переместить ниже" ${idx === filtered.length - 1 ? "disabled" : ""}>↓</button>
+              <button type="button" class="icon-button cmd-move-btn" data-action="move-up" data-id="${escapeHtml(cmd.id)}" title="Переместить выше" aria-label="Переместить выше" ${idx === 0 ? "disabled" : ""}>↑</button>
+              <button type="button" class="icon-button cmd-move-btn" data-action="move-down" data-id="${escapeHtml(cmd.id)}" title="Переместить ниже" aria-label="Переместить ниже" ${idx === filtered.length - 1 ? "disabled" : ""}>↓</button>
             </div>
             <label class="constructor-toggle" title="Показывать эту команду в выпадающем списке конструктора">
-              <input type="checkbox" data-action="toggle-constructor" data-id="${cmd.id}" ${cmd.in_constructor ? "checked" : ""}>
+              <input type="checkbox" data-action="toggle-constructor" data-id="${escapeHtml(cmd.id)}" ${cmd.in_constructor ? "checked" : ""}>
               <span>В конструкторе</span>
             </label>
-            <button class="text-button" data-action="edit-command" data-id="${cmd.id}">✎ Изменить</button>
-            <button class="text-button danger-text" data-action="delete-command" data-id="${cmd.id}">🗑 Удалить</button>
+            <button class="text-button" data-action="edit-command" data-id="${escapeHtml(cmd.id)}">✎ Изменить</button>
+            <button class="text-button danger-text" data-action="delete-command" data-id="${escapeHtml(cmd.id)}">🗑 Удалить</button>
           </div>
         </article>`).join("")}</div>`
       : '<div class="empty-inline">Команды не найдены. Нажмите «＋ Добавить команду» или измените фильтр.</div>'}`;
@@ -2900,11 +2917,11 @@ function renderDevicesList(devices) {
         </div>
         <div class="row-actions">
           <label class="constructor-toggle" title="Показывать эту модель в конструкторе">
-            <input type="checkbox" data-action="toggle-device-constructor" data-id="${device.id}" ${device.in_constructor ? "checked" : ""}>
+            <input type="checkbox" data-action="toggle-device-constructor" data-id="${escapeHtml(device.id)}" ${device.in_constructor ? "checked" : ""}>
             <span>В конструкторе</span>
           </label>
-          <button class="text-button" data-action="edit-device" data-id="${device.id}">Изменить</button>
-          <button class="text-button danger-text" data-action="delete-device" data-id="${device.id}">Удалить</button>
+          <button class="text-button" data-action="edit-device" data-id="${escapeHtml(device.id)}">Изменить</button>
+          <button class="text-button danger-text" data-action="delete-device" data-id="${escapeHtml(device.id)}">Удалить</button>
         </div>
       </article>`).join("")}</div>
     </section>`;
@@ -2988,7 +3005,7 @@ function renderPresets(panel) {
       const passHtml = defaultPass
         ? `<span class="variable-summary"><b>Пароль по умолчанию</b> ${escapeHtml(defaultPass)}</span>`
         : "";
-      return `<article class="data-row"><div><span class="device-kind">${String(preset.id) === String(state.activePresetId) ? "Активный" : "Профиль"}</span><h3>${escapeHtml(preset.name)}</h3><p>${passHtml}${varsHtml}</p></div><div class="row-actions"><button class="text-button" data-action="edit-preset" data-id="${preset.id}">Изменить</button><button class="text-button danger-text" data-action="delete-preset" data-id="${preset.id}">Удалить</button></div></article>`;
+      return `<article class="data-row"><div><span class="device-kind">${String(preset.id) === String(state.activePresetId) ? "Активный" : "Профиль"}</span><h3>${escapeHtml(preset.name)}</h3><p>${passHtml}${varsHtml}</p></div><div class="row-actions"><button class="text-button" data-action="edit-preset" data-id="${escapeHtml(preset.id)}">Изменить</button><button class="text-button danger-text" data-action="delete-preset" data-id="${escapeHtml(preset.id)}">Удалить</button></div></article>`;
     }).join("")}</div>` : '<div class="empty-inline">Пресетов нет. Создайте профиль сервера.</div>'}`;
 }
 
@@ -3227,7 +3244,6 @@ async function refreshDatabaseFromNetwork() {
     fetchJsonAsset("./database.json"),
     fetchJsonAsset("./server_ports_catalog.json"),
   ]);
-  safeStorageRemove(DELETED_MODELS_STORAGE_KEY);
   const database = normalizeDatabase(rawDatabase);
   setDatabase(database, portsCatalog);
 
@@ -3598,31 +3614,11 @@ document.addEventListener("click", async (event) => {
       }
     }
     if (action === "clear-history") {
-      if ((state.gateway?.history?.length || 0) && confirm("Очистить весь общий журнал отправок и ответов?")) {
+      if ((state.gateway?.history?.length || 0) && confirm("Очистить историю только в этом браузере? Общий архив на сервере останется и вернётся после обновления журнала.")) {
         state.gateway.history = [];
         state.inboxMessages = [];
         saveGatewaySettings();
-        const configuredProfiles = (state.gateway?.profiles || []).filter(isGatewayConfigured);
-        let serverCleared = false;
-        for (const prof of configuredProfiles) {
-          const baseUrl = prof.proxyUrl.replace(/\/+$/, "");
-          const clearUrl = /\/sms-proxy$/i.test(baseUrl)
-            ? baseUrl.replace(/\/sms-proxy$/i, "/sms-clear")
-            : `${baseUrl}/clear`;
-          try {
-            const resp = await fetch(clearUrl, {
-              method: "POST",
-              headers: {
-                Authorization: encodeBasicAuth(prof.username, prof.password),
-              },
-            });
-            if (resp.ok) {
-              serverCleared = true;
-              break;
-            }
-          } catch { /* ignore individual clear failures */ }
-        }
-        toast(serverCleared ? "Общий журнал очищен на сервере и в браузере." : "Локальный журнал очищен.");
+        toast("История очищена только в этом браузере.");
         render();
       }
     }
