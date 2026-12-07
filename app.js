@@ -1016,7 +1016,8 @@ function resolveDeviceServerPassword(device, preset) {
   return "";
 }
 
-function resolvePasswordValue(presetValue, device, preset = null) {
+function resolvePasswordValue(presetValue, device, preset = null, manualOverride = state.ctorPassOverride) {
+  if (manualOverride !== null) return manualOverride;
   const deviceServerPass = resolveDeviceServerPassword(device, preset);
   if (deviceServerPass !== "") return deviceServerPass;
   const serverPass = presetValue !== undefined && presetValue !== null ? String(presetValue).trim() : "";
@@ -1170,20 +1171,13 @@ function currentCtorValues(preset, modelObj) {
   const portVal = state.ctorPortOverride !== null
     ? state.ctorPortOverride
     : resolvePortForDevice(preset, modelObj);
-  const presetPass = preset.variables?.pass || preset.variables?.pin || "";
-  const presetPin = preset.variables?.pin || preset.variables?.pass || "";
-  const passVal = state.ctorPassOverride !== null
-    ? state.ctorPassOverride
-    : resolvePasswordValue(presetPass, modelObj, preset);
-  const pinVal = state.ctorPassOverride !== null
-    ? state.ctorPassOverride
-    : resolvePasswordValue(presetPin, modelObj, preset);
+  const presetPassword = preset.variables?.pass || preset.variables?.pin || "";
   return {
     ...preset.variables,
-    port: portVal,
-    pass: passVal,
-    pin: pinVal,
     ...state.ctorExtraVars,
+    port: portVal,
+    pass: resolvePasswordValue(presetPassword, modelObj, preset),
+    pin: resolvePasswordValue(presetPassword, modelObj, preset),
   };
 }
 
@@ -3252,7 +3246,6 @@ async function refreshDatabaseFromNetwork() {
     state.ctorModelKey = "";
     state.ctorCommandId = "";
     state.ctorPortOverride = null;
-    state.ctorPassOverride = null;
     state.ctorExtraVars = {};
   } else if (!state.commands.some((command) => String(command.id) === String(state.ctorCommandId))) {
     state.ctorCommandId = "";
@@ -3697,7 +3690,7 @@ document.addEventListener("click", async (event) => {
             : null;
 
           const defaultPass = matchedModel
-            ? resolvePasswordValue(activePresetObj?.variables?.pass || activePresetObj?.variables?.pin || "", matchedModel, activePresetObj)
+            ? resolvePasswordValue(activePresetObj?.variables?.pass || activePresetObj?.variables?.pin || "", matchedModel, activePresetObj, null)
             : "";
           state.ctorPassOverride = ctx.password !== "" && String(ctx.password) !== String(defaultPass)
             ? String(ctx.password)
@@ -3729,7 +3722,6 @@ document.addEventListener("click", async (event) => {
           state.ctorModelKey = fallbackModels[0]?.key || "";
           state.ctorCommandId = "";
           state.ctorPortOverride = null;
-          state.ctorPassOverride = null;
           state.ctorCustomOpen = false;
         }
       }
