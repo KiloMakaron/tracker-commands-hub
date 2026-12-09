@@ -345,7 +345,7 @@ function deduplicateGatewayHistory(history = []) {
     const dir = item.direction === "out" ? "out" : "in";
     const entryId = String(item.messageId || item.id || "").trim();
     const idKey = entryId ? `${dir}|id|${entryId}` : "";
-    const contentKey = `${dir}|${normalizePhoneLast10(item.phone)}|${toSec(item.timestamp)}|${String(item.text || "").trim()}`;
+    const contentKey = `${dir}|${normalizePhoneLast10(item.phone)}|${toSec(item.timestamp)}|${String(item.text ?? "")}`;
 
     const existing = (idKey && byIdKey.get(idKey)) || byContentKey.get(contentKey);
     if (existing) {
@@ -551,7 +551,7 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
   };
   const entryLast10 = normalizePhoneLast10(entry.phone);
   const entrySec = toSec(entry.timestamp);
-  const entryText = String(entry.text || "").trim();
+  const entryText = String(entry.text ?? "");
   const entryId = String(entry.messageId || entry.id || "").trim();
 
   const existing = current.find((item) => {
@@ -562,7 +562,7 @@ function appendGatewayHistory(entry, { persist = true } = {}) {
     }
     return normalizePhoneLast10(item.phone) === entryLast10
       && toSec(item.timestamp) === entrySec
-      && String(item.text || "").trim() === entryText;
+      && String(item.text ?? "") === entryText;
   });
 
   if (existing) {
@@ -974,11 +974,11 @@ function tokensIn(template) {
   return [...new Set([...template.matchAll(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g)].map((match) => match[1]))];
 }
 
-function assemble(template, values) {
+function assemble(template, values, { preserveLeadingSpaces = false } = {}) {
   let prepared = template;
-  if (prepared.startsWith("  ")) {
-    const smsPass = (values.pass ?? "").trim();
-    if (smsPass && smsPass !== "0000") {
+  if (!preserveLeadingSpaces && prepared.startsWith("  ")) {
+    const smsPass = String(values.pass ?? "");
+    if (/\S/.test(smsPass) && smsPass !== "0000") {
       prepared = `${smsPass} ${prepared.slice(2)}`;
     }
   }
@@ -1023,7 +1023,7 @@ function resolvePasswordValue(presetValue, device, preset = null, manualOverride
   if (manualOverride !== null) return manualOverride;
   const deviceServerPass = resolveDeviceServerPassword(device, preset);
   if (deviceServerPass !== "") return deviceServerPass;
-  const serverPass = presetValue !== undefined && presetValue !== null ? String(presetValue).trim() : "";
+  const serverPass = presetValue !== undefined && presetValue !== null ? String(presetValue) : "";
   return serverPass !== "" ? serverPass : (device?.default_password || "");
 }
 
@@ -1195,7 +1195,7 @@ function updateConstructorOutput(modelObj, commandObj) {
   const template = state.ctorCustomOpen ? state.ctorCustomText : (commandObj?.template || "");
   const hasTemplate = Boolean(String(template).trim());
   const assembled = hasTemplate
-    ? assemble(template, currentCtorValues(preset, modelObj))
+    ? assemble(template, currentCtorValues(preset, modelObj), { preserveLeadingSpaces: state.ctorCustomOpen })
     : "";
 
   output.textContent = assembled || (state.ctorCustomOpen ? "Введите текст команды" : "Выберите или добавьте команду");
@@ -1617,7 +1617,7 @@ function deduplicateInboxMessages(messages) {
     const dir = msg.direction === "out" ? "out" : "in";
     const msgId = String(msg.messageId || msg.id || "").trim();
     const targetPhone = dir === "out" ? (msg.to || msg.from) : msg.from;
-    const compositeKey = `${dir}|${normalizePhoneDigits(targetPhone)}|${String(msg.receivedAt || "").trim()}|${String(msg.text || "").trim()}`;
+    const compositeKey = `${dir}|${normalizePhoneDigits(targetPhone)}|${String(msg.receivedAt || "").trim()}|${String(msg.text ?? "")}`;
     if (msgId && seenIds.has(`${dir}|${msgId}`)) continue;
     if (seenKeys.has(compositeKey)) continue;
     if (msgId) seenIds.add(`${dir}|${msgId}`);
@@ -1869,8 +1869,8 @@ function scheduleOutgoingDeliveryChecks(profile, entrySnapshot) {
 }
 
 async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
-  const trimmedText = String(messageText || "").trim();
-  if (!trimmedText) {
+  const smsText = String(messageText ?? "");
+  if (!/\S/.test(smsText)) {
     toast("Текст команды пуст.", true);
     return;
   }
@@ -1885,7 +1885,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
     openGatewayDialog(`Заполните URL прокси, логин и пароль для профиля «${profile.name}».`);
     return;
   }
-  if (trimmedText.includes("{")) {
+  if (smsText.includes("{")) {
     const confirmed = confirm("В итоговом тексте команды остались незаполненные плейсхолдеры вида {...}. Всё равно отправить SMS?");
     if (!confirmed) return;
   }
@@ -1904,7 +1904,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
         Authorization: encodeBasicAuth(profile.username, profile.password),
       },
       body: JSON.stringify({
-        message: trimmedText,
+        message: smsText,
         phoneNumbers: [normalizedPhone],
         simNumber: chosenSim,
       }),
@@ -1933,7 +1933,7 @@ async function sendSmsViaGateway(phoneRaw, messageText, simNumber) {
       messageId: parsedMeta.id,
       direction: "out",
       phone: normalizedPhone,
-      text: trimmedText,
+      text: smsText,
       timestamp: new Date().toISOString(),
       simNumber: chosenSim,
       status: parsedMeta.state || `Отправлено (HTTP ${response.status})`,
@@ -1975,7 +1975,7 @@ async function pushOutboxToServer(profile, entry) {
         id: entry.id || "",
         messageId: entry.messageId || "",
         to: entry.phone || "",
-        text: entry.text || "",
+        text: entry.text ?? "",
         phone: entry.gatewayName || profile.name || "",
         login: entry.gatewayLogin || profile.username || "",
         deviceId: entry.gatewayDeviceId || getDeviceIdForProfile(profile),
@@ -2265,7 +2265,7 @@ function renderConstructor(panel, models, activeModel, commands) {
   const activeTemplate = state.ctorCustomOpen ? state.ctorCustomText : (activeCommand?.template || "");
   const hasActiveTemplate = Boolean(String(activeTemplate).trim());
   const assembled = hasActiveTemplate
-    ? assemble(activeTemplate, currentCtorValues(preset, activeModel))
+    ? assemble(activeTemplate, currentCtorValues(preset, activeModel), { preserveLeadingSpaces: state.ctorCustomOpen })
     : "";
   const smsHref = `sms:${simValue.replace(/[^\d+]/g, "")}?body=${encodeURIComponent(assembled)}`;
   const recentPhones = state.gateway?.recentPhones || [];
@@ -2529,12 +2529,12 @@ function renderConstructor(panel, models, activeModel, commands) {
   if (customCmdSave) {
     customCmdSave.addEventListener("click", () => {
       const template = String(state.ctorCustomText || "");
-      if (!template.trim()) {
+      if (!/\S/.test(template)) {
         toast("Введите текст команды.", true);
         $("#ctor-custom-cmd-text")?.focus();
         return;
       }
-      const title = String(state.ctorCustomTitle || "").trim() || template.trim().slice(0, 30);
+      const title = String(state.ctorCustomTitle || "").trim() || template.slice(0, 30);
       const savedCmd = addOrUpdateCommand({
         device_id: activeModel.dbDeviceId,
         title,
