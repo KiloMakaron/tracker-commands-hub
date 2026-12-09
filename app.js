@@ -955,6 +955,9 @@ async function loadData({ forceDatabase = false } = {}) {
   persistDatabase(Boolean(cached?.dirty && useCachedDatabase));
   renderHeader();
   render();
+  if ((state.gateway?.profiles || []).some(isGatewayConfigured)) {
+    syncHistoryFromGateways({ silent: true });
+  }
 }
 
 function renderHeader() {
@@ -1653,21 +1656,21 @@ function normalizeInboxPayload(payload) {
 }
 
 async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
-  const profile = getActiveGatewayProfile();
-  if (!isGatewayConfigured(profile)) {
-    if (!silent) openGatewayDialog(`Заполните URL прокси, логин и пароль для профиля «${profile.name}».`);
+  const activeProfile = getActiveGatewayProfile();
+  const configuredProfiles = (state.gateway?.profiles || []).filter(isGatewayConfigured);
+  const profile = isGatewayConfigured(activeProfile) ? activeProfile : configuredProfiles[0];
+  if (!profile) {
+    if (!silent) openGatewayDialog(`Заполните URL прокси, логин и пароль для профиля «${activeProfile.name}».`);
     return null;
   }
   const baseUrl = profile.proxyUrl.replace(/\/+$/, "");
-  const normalizedPhone = normalizePhoneForSend(phoneRaw);
-  const phoneQuery = normalizedPhone ? encodeURIComponent(normalizedPhone) : "";
   state.gatewayChecking = true;
   if (!silent) {
     state.gatewayStatus = { text: "Проверяем входящие сообщения…", tone: "neutral" };
   }
   updateGatewayUi();
   try {
-    const response = await fetch(`${baseUrl}/inbox?phone=${phoneQuery}&limit=20`, {
+    const response = await fetch(`${baseUrl}/inbox?limit=100`, {
       method: "GET",
       headers: {
         "Content-Type": "application/json",
@@ -1686,31 +1689,45 @@ async function fetchInboxMessages({ phoneRaw = "", silent = false } = {}) {
     const inboundMessages = messages.filter((msg) => msg.direction !== "out");
     state.inboxMessages = inboundMessages;
 
-    const targetLast10 = normalizePhoneLast10(phoneRaw);
     inboundMessages.forEach((msg) => {
-      if (targetLast10.length < 10 || normalizePhoneLast10(msg.from) === targetLast10) {
-        const resolved = resolveGatewayBinding(msg, profile);
-        appendGatewayHistory({
-          id: msg.id,
-          messageId: msg.messageId || "",
-          direction: "in",
-          phone: msg.from,
-          text: msg.text,
-          timestamp: msg.receivedAt || new Date().toISOString(),
-          simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
-          status: "Получено",
-          gatewayName: resolved.gatewayName || msg.gatewayName || profile.name,
-          gatewayProfileId: resolved.gatewayProfileId,
-          gatewayLogin: resolved.gatewayLogin,
-          gatewayDeviceId: resolved.gatewayDeviceId,
-        });
-      }
+      const resolved = resolveGatewayBinding(msg);
+      appendGatewayHistory({
+        id: msg.id,
+        messageId: msg.messageId || "",
+        direction: "in",
+        phone: msg.from,
+        text: msg.text,
+        timestamp: msg.receivedAt || new Date().toISOString(),
+        simNumber: Number(msg.simNumber) === 1 ? 1 : 2,
+        status: "Получено",
+        gatewayName: resolved.gatewayName || msg.gatewayName || "",
+        gatewayProfileId: resolved.gatewayProfileId,
+        gatewayLogin: resolved.gatewayLogin,
+        gatewayDeviceId: resolved.gatewayDeviceId,
+      }, { persist: false });
     });
+    saveGatewaySettings();
 
     if (!silent) {
       const count = getFilteredInboxMessages(phoneRaw).length;
+      const targetLast10 = normalizePhoneLast10(phoneRaw);
+      const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
+      const otherRecent = targetLast10.length >= 10
+        ? inboundMessages.filter((msg) => {
+          const msgLast10 = normalizePhoneLast10(msg.from);
+          if (msgLast10 === targetLast10) return false;
+          const ts = msg.receivedAt ? new Date(msg.receivedAt).getTime() : 0;
+          return !Number.isNaN(ts) && ts >= fifteenMinAgo;
+        })
+        : [];
+      let statusText = count ? `Найдено входящих по номеру: ${count}` : "Новых ответов от трекера пока нет.";
+      if (otherRecent.length > 0) {
+        statusText = count
+          ? `Найдено входящих по номеру: ${count}. Найдены входящие с других номеров (${otherRecent.length}) — см. вкладку «История»`
+          : `Найдены входящие с других номеров (${otherRecent.length}) — см. вкладку «История»`;
+      }
       state.gatewayStatus = {
-        text: count ? `Найдено входящих по номеру: ${count}` : "Новых ответов от трекера пока нет.",
+        text: statusText,
         tone: "neutral",
       };
     }
@@ -2142,9 +2159,14 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
       } catch { /* API списка сообщений может отсутствовать — пропускаем без ошибки */ }
     }
 
-    const outgoingWithId = (state.gateway?.history || []).filter(
-      (item) => item.direction === "out" && item.messageId && !/delivered|failed|ошиб/i.test(String(item.status || "")),
-    );
+    const maxStatusAgeMs = 48 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const outgoingWithId = (state.gateway?.history || []).filter((item) => {
+      if (item.direction !== "out" || !item.messageId) return false;
+      if (/delivered|failed|ошиб/i.test(String(item.status || ""))) return false;
+      const ts = item.timestamp ? new Date(item.timestamp).getTime() : 0;
+      return !ts || Number.isNaN(ts) || (nowMs - ts) <= maxStatusAgeMs;
+    });
     for (const item of outgoingWithId) {
       const resolved = resolveGatewayBinding(item);
       const prof = resolved.profile;
@@ -2195,6 +2217,11 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
     state.historySyncing = false;
     if (state.view === "history") {
       renderHistoryView($("#view-panel"), $("#search")?.value.trim() || "");
+    } else if (state.view === "constructor" && (addedCount > 0 || updatedStatuses > 0)) {
+      const simVal = $("#ctor-sim-input")?.value || safeStorageGet("tracker-hub-sim") || "";
+      const inboxHost = $("#ctor-inbox-host");
+      if (inboxHost) inboxHost.innerHTML = renderInboxMessagesHtml(simVal);
+      if (typeof updateRecentPhonesSelect === "function") updateRecentPhonesSelect(simVal);
     }
   }
 }
@@ -3965,5 +3992,12 @@ document.addEventListener("keydown", (event) => {
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
 }
+
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  if (state.inboxPollTimer || state.historySyncing) return;
+  if (!(state.gateway?.profiles || []).some(isGatewayConfigured)) return;
+  syncHistoryFromGateways({ silent: true });
+}, 30000);
 
 loadData().catch(showError);
