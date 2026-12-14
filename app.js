@@ -43,7 +43,16 @@ const STORAGE_KEY = "tracker_hub_static_db_v1";
 const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
 const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v2";
 const LEGACY_DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
-const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
+const LEGACY_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
+const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io:8444/sms-proxy";
+
+// Старый адрес прокси (без :8444) больше не работает: порт 443 на VPS занят xray/VLESS,
+// а Caddy с сертификатом Let's Encrypt слушает 8444. Подменяем застрявшие в localStorage значения.
+function migrateProxyUrl(url) {
+  const value = String(url || "").trim().replace(/\/+$/, "");
+  if (value === LEGACY_SMS_PROXY_URL) return DEFAULT_SMS_PROXY_URL;
+  return value;
+}
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
 let storageWarningShown = false;
 const variableLabels = {
@@ -172,7 +181,7 @@ function createDefaultGatewayProfile(index = 1, overrides = {}) {
     id: String(overrides.id || `phone-${index}`),
     name: typeof overrides.name === "string" && overrides.name.trim() ? overrides.name.trim() : `Телефон ${index}`,
     proxyUrl: typeof overrides.proxyUrl === "string" && overrides.proxyUrl.trim()
-      ? overrides.proxyUrl.trim().replace(/\/+$/, "")
+      ? migrateProxyUrl(overrides.proxyUrl)
       : DEFAULT_SMS_PROXY_URL,
     username: typeof overrides.username === "string" ? overrides.username : "",
     password: typeof overrides.password === "string" ? overrides.password : "",
