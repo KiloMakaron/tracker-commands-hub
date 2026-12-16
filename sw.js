@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracker-hub-static-v43";
+const CACHE_NAME = "tracker-hub-static-v44";
 const APP_SHELL = [
   "./index.html",
   "./style.css",
@@ -53,7 +53,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   // Скрипты и стили грузим сначала из сети: иначе старый app.js из кэша
-  // надолго оставляет пользователя на старом адресе прокси (:443 вместо :8444).
+  // надолго оставляет пользователя на устаревшем адресе прокси.
   const isCodeAsset = /\.(?:js|css|html|json)(?:$|\?)/i.test(url.pathname);
   if (isCodeAsset) {
     event.respondWith(

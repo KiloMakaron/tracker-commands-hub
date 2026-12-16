@@ -45,17 +45,17 @@ const STORAGE_KEY = "tracker_hub_static_db_v1";
 const SMS_GATEWAY_STORAGE_KEY = "tracker_hub_sms_gateway_v1";
 const DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v2";
 const LEGACY_DELETED_MODELS_STORAGE_KEY = "tracker_hub_deleted_models_v1";
-const LEGACY_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
-const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io:8444/sms-proxy";
+// Прокси живёт на стандартном 443 через nginx stream (SNI-роутер): для 204-44-125-5.sslip.io
+// идёт на Caddy, для остальных SNI — на xray/VLESS. Порт 8444 — временный резерв.
+const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io/sms-proxy";
 
-// Старый адрес прокси (без :8444) больше не работает: порт 443 на VPS занят xray/VLESS,
-// а Caddy с сертификатом Let's Encrypt слушает 8444. Подменяем застрявшие в localStorage значения.
+// Приводим к каноническому адресу любые старые варианты: с :8444, :443, по http,
+// по голому IP 204.44.125.5 или с лишними слешами на конце.
 function migrateProxyUrl(url) {
   const value = String(url || "").trim().replace(/\/+$/, "");
   if (!value) return value;
-  // Нормализуем любые варианты старого адреса (с портом 443, по http или с лишним слешем).
-  const legacyPattern = /^(?:https?:)?\/\/(?:204-44-125-5\.sslip\.io|204\.44\.125\.5)(?::443)?\/sms-proxy$/i;
-  if (legacyPattern.test(value) || value === LEGACY_SMS_PROXY_URL) return DEFAULT_SMS_PROXY_URL;
+  const legacyPattern = /^(?:https?:)?\/\/(?:204-44-125-5\.sslip\.io|204\.44\.125\.5)(?::\d+)?\/sms-proxy$/i;
+  if (legacyPattern.test(value)) return DEFAULT_SMS_PROXY_URL;
   return value;
 }
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
