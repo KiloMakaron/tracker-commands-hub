@@ -28,6 +28,8 @@ const state = {
   historyFilter: "all",
   historyGatewayFilter: "all",
   gatewayStatus: { text: "", tone: "neutral" },
+  // Статус фоновой синхронизации журнала — рисуется постоянной плашкой в шапке «Истории».
+  historySyncStatus: { tone: "neutral", text: "" },
   inboxMessages: [],
   inboxPollTimer: null,
   inboxPollDeadline: 0,
@@ -50,7 +52,10 @@ const DEFAULT_SMS_PROXY_URL = "https://204-44-125-5.sslip.io:8444/sms-proxy";
 // а Caddy с сертификатом Let's Encrypt слушает 8444. Подменяем застрявшие в localStorage значения.
 function migrateProxyUrl(url) {
   const value = String(url || "").trim().replace(/\/+$/, "");
-  if (value === LEGACY_SMS_PROXY_URL) return DEFAULT_SMS_PROXY_URL;
+  if (!value) return value;
+  // Нормализуем любые варианты старого адреса (с портом 443, по http или с лишним слешем).
+  const legacyPattern = /^(?:https?:)?\/\/(?:204-44-125-5\.sslip\.io|204\.44\.125\.5)(?::443)?\/sms-proxy$/i;
+  if (legacyPattern.test(value) || value === LEGACY_SMS_PROXY_URL) return DEFAULT_SMS_PROXY_URL;
   return value;
 }
 const CORE_VARS = new Set(["ip", "port", "pass", "pin"]);
@@ -398,6 +403,12 @@ function loadGatewaySettings() {
     const activeProfileId = profiles.some((p) => p.id === parsed.activeProfileId)
       ? parsed.activeProfileId
       : profiles[0].id;
+    const legacyUrlFixed = profiles.some((item, idx) => {
+      const original = Array.isArray(parsed.profiles) && parsed.profiles.length
+        ? (parsed.profiles[idx]?.proxyUrl || "")
+        : (parsed.proxyUrl || "");
+      return String(original).trim().replace(/\/+$/, "") !== String(item.proxyUrl || "");
+    });
     const rawHistory = needsResetV33
       ? []
       : (Array.isArray(parsed.history) ? parsed.history.slice(0, HISTORY_LIMIT) : []);
@@ -408,7 +419,7 @@ function loadGatewaySettings() {
       recentPhones: Array.isArray(parsed.recentPhones) ? parsed.recentPhones.slice(0, 8) : [],
       history: dedupedHistory,
     };
-    if (needsResetV33 || dedupedHistory.length !== rawHistory.length) {
+    if (needsResetV33 || legacyUrlFixed || dedupedHistory.length !== rawHistory.length) {
       safeStorageSet(SMS_GATEWAY_STORAGE_KEY, JSON.stringify(nextState));
     }
     if (needsResetV33) {
@@ -428,7 +439,13 @@ function getActiveGatewayProfile() {
 
 function saveGatewaySettings() {
   if (!state.gateway) state.gateway = loadGatewaySettings();
-  const profiles = (state.gateway.profiles || []).map((p, idx) => createDefaultGatewayProfile(idx + 1, p));
+  const profiles = (state.gateway.profiles || []).map((p, idx) => {
+    const next = createDefaultGatewayProfile(idx + 1, p);
+    // Принудительно прогоняем адрес через миграцию — старые записи localStorage не должны остаться на порту 443.
+    next.proxyUrl = migrateProxyUrl(next.proxyUrl);
+    return next;
+  });
+  state.gateway.profiles = profiles;
   const activeProfileId = profiles.some((p) => p.id === state.gateway.activeProfileId)
     ? state.gateway.activeProfileId
     : (profiles[0]?.id || "phone-1");
@@ -470,7 +487,9 @@ function saveGatewaySettings() {
 }
 
 function isGatewayConfigured(profile = getActiveGatewayProfile()) {
-  return Boolean(profile?.proxyUrl?.trim() && profile?.username?.trim() && profile?.password);
+  // Применяем миграцию адреса и при проверке: профиль мог быть загружен из старого localStorage.
+  const proxyUrl = migrateProxyUrl(profile?.proxyUrl || "");
+  return Boolean(proxyUrl && profile?.username?.trim() && profile?.password);
 }
 
 function updateGatewayIndicator() {
@@ -1492,10 +1511,19 @@ function renderHistoryView(panel, query = "") {
     </div>`
     : "";
 
+  const historySyncBannerHtml = (() => {
+    const status = state.historySyncStatus || {};
+    if (!status.text) return "";
+    const tone = status.tone === "error" ? "error" : (status.tone === "warn" ? "warn" : "neutral");
+    const icon = tone === "error" ? "⚠" : "ℹ";
+    return `<p class="history-sync-banner history-sync-banner--${tone}" role="status" aria-live="polite">${icon} ${escapeHtml(status.text)}</p>`;
+  })();
+
   panel.innerHTML = `<div class="section-heading">
       <div>
         <h2>История отправок и ответов</h2>
         <p>${allHistory.length ? `Номеров: ${allGroups.length} · Записей в журнале: ${allHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
+        ${historySyncBannerHtml}
       </div>
       <div class="history-header-actions">
         <button type="button" id="history-refresh-btn" class="button button-secondary" data-action="refresh-history" ${state.historySyncing ? "disabled" : ""}>${state.historySyncing ? "Обновляю…" : "↻ Обновить журнал"}</button>
@@ -2001,8 +2029,19 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
   if (state.historySyncing) return;
   const profiles = (state.gateway?.profiles || []).filter(isGatewayConfigured);
   if (!profiles.length) {
-    if (!silent) openGatewayDialog("Настройте хотя бы один профиль SMS-шлюза для синхронизации журнала.");
+    state.historySyncStatus = {
+      tone: "warn",
+      text: "SMS-шлюз не настроен: откройте ⚙ SMS-шлюз и укажите URL прокси, логин и пароль.",
+    };
+    if (!silent) {
+      openGatewayDialog("Настройте хотя бы один профиль SMS-шлюза для синхронизации журнала.");
+    } else if (state.view === "history") {
+      renderHistoryView($("#view-panel"), $("#search")?.value.trim() || "");
+    }
     return;
+  }
+  if (state.historySyncStatus.tone === "warn") {
+    state.historySyncStatus = { tone: "neutral", text: "" };
   }
 
   state.historySyncing = true;
@@ -2206,8 +2245,21 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
     saveGatewaySettings();
 
     if (!hadInboxSuccess && lastError) {
+      state.historySyncStatus = {
+        tone: "error",
+        text: `Синхронизация журнала не удалась: ${profileErrors.join(", ") || lastError.message || "нет связи со шлюзом"}. Проверьте интернет, логин и пароль SMS-шлюза.`,
+      };
       if (!silent) throw lastError;
       return;
+    }
+    // Часть профилей могла не ответить, но данные с остальных получены — показываем предупреждение.
+    if (profileErrors.length) {
+      state.historySyncStatus = {
+        tone: "warn",
+        text: `Часть профилей не ответила: ${profileErrors.join(", ")}. Данные остальных шлюзов загружены.`,
+      };
+    } else {
+      state.historySyncStatus = { tone: "neutral", text: "" };
     }
     if (!silent) {
       if (addedCount > 0) {
@@ -2221,6 +2273,10 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
       }
     }
   } catch (error) {
+    state.historySyncStatus = {
+      tone: "error",
+      text: `Синхронизация журнала не удалась: ${error?.message || "неизвестная ошибка"}.`,
+    };
     if (!silent) showError(error);
   } finally {
     state.historySyncing = false;

@@ -996,6 +996,26 @@ kbd { color: var(--muted); font: 11px "Segoe UI", sans-serif; white-space: nowra
   align-items: center;
   gap: 8px;
 }
+.history-sync-banner {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.history-sync-banner--warn {
+  border-color: #d9a93b;
+  background: #fdf3d6;
+  color: #5a4408;
+}
+.history-sync-banner--error {
+  border-color: #c0655c;
+  background: #fbe6e3;
+  color: #7a1f16;
+}
 .history-card {
   border: 1px solid var(--line);
   border-radius: 6px;

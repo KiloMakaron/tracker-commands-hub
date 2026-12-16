@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracker-hub-static-v42";
+const CACHE_NAME = "tracker-hub-static-v43";
 const APP_SHELL = [
   "./index.html",
   "./style.css",
@@ -50,6 +50,25 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     const indexUrl = new URL("./index.html", self.registration.scope).href;
     event.respondWith(fetch(request).catch(() => caches.match(indexUrl)));
+    return;
+  }
+  // Скрипты и стили грузим сначала из сети: иначе старый app.js из кэша
+  // надолго оставляет пользователя на старом адресе прокси (:443 вместо :8444).
+  const isCodeAsset = /\.(?:js|css|html|json)(?:$|\?)/i.test(url.pathname);
+  if (isCodeAsset) {
+    event.respondWith(
+      fetch(request).then(async (response) => {
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+        return response;
+      }).catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        throw new Error("Ресурс недоступен без подключения к сети.");
+      }),
+    );
     return;
   }
   event.respondWith(caches.match(request).then((cached) => cached || fetch(request)));
