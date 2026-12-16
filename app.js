@@ -27,6 +27,8 @@ const state = {
   historySyncing: false,
   historyFilter: "all",
   historyGatewayFilter: "all",
+  // Пользователь вручную нажал «Все телефоны» — тогда не переключаем на активный профиль.
+  historyGatewayFilterAllPicked: false,
   gatewayStatus: { text: "", tone: "neutral" },
   // Статус фоновой синхронизации журнала — рисуется постоянной плашкой в шапке «Истории».
   historySyncStatus: { tone: "neutral", text: "" },
@@ -490,6 +492,29 @@ function isGatewayConfigured(profile = getActiveGatewayProfile()) {
   // Применяем миграцию адреса и при проверке: профиль мог быть загружен из старого localStorage.
   const proxyUrl = migrateProxyUrl(profile?.proxyUrl || "");
   return Boolean(proxyUrl && profile?.username?.trim() && profile?.password);
+}
+
+// Удаляем из локального журнала записи, которые не принадлежат ни одному
+// настроенному в этом браузере профилю (например, личные SMS у диспетчеров
+// с одним рабочим шлюзом — они не должны оставаться в localStorage).
+function pruneHistoryToConfiguredProfiles() {
+  const history = state.gateway?.history || [];
+  const profiles = (state.gateway?.profiles || []);
+  const configured = profiles.filter(isGatewayConfigured);
+  const scope = configured.length ? configured : profiles;
+  if (!scope.length) {
+    state.gateway.history = [];
+    return 0;
+  }
+  const before = history.length;
+  state.gateway.history = history.filter((item) => {
+    const resolved = resolveGatewayBinding(item);
+    if (resolved.profile) return scope.some((p) => p.id === resolved.profile.id);
+    if (item.gatewayProfileId) return scope.some((p) => p.id === item.gatewayProfileId);
+    const rawName = String(item.gatewayName || item.gatewayPhone || "").trim().toLowerCase();
+    return Boolean(rawName) && scope.some((p) => String(p.name || "").trim().toLowerCase() === rawName);
+  });
+  return before - state.gateway.history.length;
 }
 
 function updateGatewayIndicator() {
@@ -1453,24 +1478,51 @@ function getGatewayVisualInfo(item) {
 
 function renderHistoryView(panel, query = "") {
   const allHistory = state.gateway?.history || [];
+  const profiles = state.gateway?.profiles || [];
   const annotations = annotateHistoryReplyStates(allHistory);
-  const allGroups = groupHistoryByPhone(allHistory, query);
 
   const getGroupLatestOutState = (group) => {
     const latestOut = group.items.find((item) => item.direction === "out");
     return latestOut ? annotations.get(latestOut)?.replyState || "" : "";
   };
 
+  if (state.historyFilter === "delivered_no_reply") {
+    state.historyFilter = "no_reply";
+  }
+
+  // Фильтруем историю по профилям, настроенным именно в этом браузере:
+  // записи чужих профилей (например, личные SMS у диспетчеров с одним рабочим шлюзом)
+  // в журнал не показываем вообще.
+  const configuredProfiles = profiles.filter(isGatewayConfigured);
+  const profileScope = configuredProfiles.length ? configuredProfiles : profiles;
+  const scopedHistory = profileScope.length
+    ? allHistory.filter((item) => {
+      const resolved = resolveGatewayBinding(item);
+      if (resolved.profile) return profileScope.some((p) => p.id === resolved.profile.id);
+      if (item.gatewayProfileId) return profileScope.some((p) => p.id === item.gatewayProfileId);
+      // Старые записи без привязки: оставляем только если имя профиля совпадает с настроенным.
+      const rawName = String(item.gatewayName || item.gatewayPhone || "").trim().toLowerCase();
+      return Boolean(rawName) && profileScope.some((p) => String(p.name || "").trim().toLowerCase() === rawName);
+    })
+    : allHistory;
+  const scopedGroups = groupHistoryByPhone(scopedHistory, query);
+  const allGroups = scopedGroups;
   const noReplyCount = allGroups.filter((g) => {
     const st = getGroupLatestOutState(g);
     return st === "no_reply" || st === "delivered_no_reply";
   }).length;
 
-  if (state.historyFilter === "delivered_no_reply") {
-    state.historyFilter = "no_reply";
+  // По умолчанию в «Истории» показываем текущий активный профиль, а не «Все телефоны»:
+  // при открытии вкладки на работе личные SMS не должны светиться сразу.
+  // Если пользователь сам выбрал «Все телефоны» — уважаем этот выбор (state.historyGatewayFilterAllPicked).
+  const activeProfileId = getActiveGatewayProfile()?.id || "all";
+  if (profileScope.length >= 2) {
+    if (state.historyGatewayFilter === "all" && !state.historyGatewayFilterAllPicked) {
+      state.historyGatewayFilter = activeProfileId;
+    }
+  } else if (!state.historyGatewayFilter) {
+    state.historyGatewayFilter = "all";
   }
-
-  const profiles = state.gateway?.profiles || [];
   if (
     state.historyGatewayFilter
     && state.historyGatewayFilter !== "all"
@@ -1488,7 +1540,7 @@ function renderHistoryView(panel, query = "") {
     });
   };
 
-  const groupsByStatus = allGroups.filter((g) => {
+  const groupsByStatus = scopedGroups.filter((g) => {
     if (state.historyFilter === "no_reply") {
       const st = getGroupLatestOutState(g);
       return st === "no_reply" || st === "delivered_no_reply";
@@ -1522,15 +1574,15 @@ function renderHistoryView(panel, query = "") {
   panel.innerHTML = `<div class="section-heading">
       <div>
         <h2>История отправок и ответов</h2>
-        <p>${allHistory.length ? `Номеров: ${allGroups.length} · Записей в журнале: ${allHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
+        <p>${scopedHistory.length ? `Номеров: ${allGroups.length} · Записей в журнале: ${scopedHistory.length}` : "Журнал отправок и ответов пока пуст."}</p>
         ${historySyncBannerHtml}
       </div>
       <div class="history-header-actions">
         <button type="button" id="history-refresh-btn" class="button button-secondary" data-action="refresh-history" ${state.historySyncing ? "disabled" : ""}>${state.historySyncing ? "Обновляю…" : "↻ Обновить журнал"}</button>
-        <button type="button" class="button button-secondary danger-text" data-action="clear-history" ${allHistory.length ? "" : "disabled"}>Очистить журнал</button>
+        <button type="button" class="button button-secondary danger-text" data-action="clear-history" ${scopedHistory.length ? "" : "disabled"}>Очистить журнал</button>
       </div>
     </div>
-    ${allHistory.length ? `<div class="history-filters" role="group" aria-label="Фильтры по статусу ответа">
+    ${scopedHistory.length ? `<div class="history-filters" role="group" aria-label="Фильтры по статусу ответа">
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "all" ? "active" : ""}" data-action="history-filter" data-filter="all">Все (${allGroups.length})</button>
       <button type="button" class="button button-secondary history-filter-btn ${state.historyFilter === "no_reply" ? "active" : ""}" data-action="history-filter" data-filter="no_reply">Нет ответа (${noReplyCount})</button>
     </div>${gatewayFiltersHtml}` : ""}
@@ -2102,28 +2154,23 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
       await resolveProfileDevices(profile);
     }
 
-    let generalFetched = false;
+    // Забираем /inbox ОТДЕЛЬНО для каждого настроенного в этом браузере профиля и под его
+    // же credentials: сервер отфильтрует записи по владельцу (O8ZKHB / LPW4BS), так что
+    // личные SMS не попадут в журнал рабочего профиля.
     for (const profile of profiles) {
       try {
-        const generalMsgs = await fetchInboxUrl(profile, "");
-        fetchedAll.push(...generalMsgs);
-        generalFetched = true;
-        break;
+        const msgs = await fetchInboxUrl(profile, "");
+        msgs.forEach((msg) => {
+          // Помечаем владельца записи — даже если сервер отдал запись без login/deviceId.
+          msg.gatewayLogin = msg.login || msg.gatewayLogin || profile.username || "";
+          msg.gatewayDeviceId = msg.deviceId || msg.gatewayDeviceId || getDeviceIdForProfile(profile) || "";
+          msg.gatewayProfileId = profile.id;
+          msg.gatewayName = msg.gatewayName || profile.name || "";
+        });
+        fetchedAll.push(...msgs);
       } catch (err) {
         lastError = err;
         profileErrors.push(err?.message || profile.name);
-      }
-    }
-
-    if (!generalFetched) {
-      for (const profile of profiles) {
-        try {
-          const msgs = await fetchInboxUrl(profile, profile.name || "");
-          fetchedAll.push(...msgs);
-        } catch (err) {
-          lastError = err;
-          profileErrors.push(err?.message || profile.name);
-        }
       }
     }
 
@@ -2242,6 +2289,7 @@ async function syncHistoryFromGateways({ silent = false } = {}) {
       } catch { /* ignore individual status errors */ }
     }
 
+    pruneHistoryToConfiguredProfiles();
     saveGatewaySettings();
 
     if (!hadInboxSuccess && lastError) {
@@ -3716,6 +3764,7 @@ document.addEventListener("click", async (event) => {
     }
     if (action === "history-gw-filter") {
       state.historyGatewayFilter = button.dataset.gwId || "all";
+      state.historyGatewayFilterAllPicked = state.historyGatewayFilter === "all";
       render();
     }
     if (action === "history-to-constructor") {
